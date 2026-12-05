@@ -2465,6 +2465,184 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
   return contactAcknowledgement();
 };
 
+type OfficialEmailAttemptAction = 'approval' | 'resend_official_pdf';
+
+const recordApprovalEmailDelivery = async (
+  supabase: SupabaseClient,
+  env: Env,
+  input: {
+    applicationId: string;
+    applicationReference: string;
+    studentId: string;
+    requestId: string;
+    actorId: string;
+    actionType: OfficialEmailAttemptAction;
+    email: ApprovalEmail;
+  },
+): Promise<Response> => {
+  const { data: existingAttempt, error: existingAttemptError } = await supabase
+    .from('official_document_email_attempts')
+    .select('application_id,action_type,result,failure_code')
+    .eq('id', input.requestId)
+    .maybeSingle();
+  if (existingAttemptError) {
+    return errorResponse('Unable to verify this Official PDF email request.', 503);
+  }
+  if (existingAttempt && (
+    existingAttempt.application_id !== input.applicationId ||
+    existingAttempt.action_type !== input.actionType
+  )) {
+    return errorResponse('This email request ID has already been used for a different operation.', 409);
+  }
+
+  if (!existingAttempt) {
+    const { error: attemptInsertError } = await supabase
+      .from('official_document_email_attempts')
+      .insert({
+        id: input.requestId,
+        application_id: input.applicationId,
+        recipient_email: input.email.to,
+        action_type: input.actionType,
+        attempted_by: input.actorId,
+      });
+    if (attemptInsertError && attemptInsertError.code !== '23505') {
+      console.error('Unable to record the Official PDF email attempt.', {
+        operation: 'applications.approve.email_attempt',
+        error_code: attemptInsertError.code || 'database_query_failed',
+      });
+      return errorResponse('The Official PDF email attempt could not be recorded, so no email was sent.', 503);
+    }
+    if (attemptInsertError) {
+      return errorResponse('This Official PDF email request is already being processed.', 409);
+    }
+  } else if (existingAttempt.result === 'pending') {
+    return errorResponse('This Official PDF email request is already being processed.', 409);
+  } else {
+    if (existingAttempt.result === 'success') {
+      return json({
+        success: true,
+        message: 'Official Admission Approval PDF sent successfully.',
+        email_status: 'Sent with official PDF attachment',
+        pdf_attached: true,
+        application_status: 'Accepted',
+        approval_completed: true,
+        attempt_id: input.requestId,
+        replayed_request: true,
+      });
+    }
+    const failure = typeof existingAttempt.failure_code === 'string'
+      ? existingAttempt.failure_code
+      : 'Email delivery was not confirmed.';
+    return json({
+      success: false,
+      error: failure,
+      email_status: 'Failed',
+      email_delivered: false,
+      application_status: 'Accepted',
+      approval_completed: true,
+      attempt_id: input.requestId,
+      replayed_request: true,
+    }, 502);
+  }
+
+  const emailResult = await sendEmail(env, {
+    ...input.email,
+    templateKey: 'admission_approved',
+    idempotencyKey: `official-approval-${input.requestId}`,
+  });
+  const { error: attemptUpdateError } = await supabase
+    .from('official_document_email_attempts')
+    .update({
+      result: emailResult.success ? 'success' : 'failure',
+      failure_code: emailResult.success ? null : emailResult.error || 'Email delivery was not confirmed.',
+      completed_at: new Date().toISOString(),
+    })
+    .eq('id', input.requestId);
+  if (attemptUpdateError) {
+    console.error('Unable to record the Official PDF email result.', {
+      operation: 'applications.approve.email_attempt_result',
+      error_code: attemptUpdateError.code || 'database_query_failed',
+    });
+    return json({
+      success: false,
+      error: emailResult.success
+        ? 'The email provider accepted the message, but its delivery result could not be recorded.'
+        : `Email delivery failed: ${emailResult.error || 'Email provider did not confirm delivery.'} The attempt result could not be recorded.`,
+      email_status: emailResult.success ? 'Sent' : 'Failed',
+      email_delivered: emailResult.success,
+      application_status: 'Accepted',
+      approval_completed: true,
+      attempt_id: input.requestId,
+    }, 503);
+  }
+
+  if (input.actionType === 'approval') {
+    const notificationUpdate = {
+      status: emailResult.success ? 'Sent' : 'Failed',
+      provider_message_id: emailResult.provider_message_id,
+      error_message: emailResult.error || null,
+      pdf_attached: emailResult.success,
+      sent_at: emailResult.success ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    };
+    const { data: previousNotification, error: previousNotificationError } = await supabase
+      .from('application_notifications')
+      .select('id')
+      .eq('application_id', input.applicationId)
+      .eq('notification_type', 'student_approval')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (previousNotificationError) {
+      console.error('Unable to read the prior application approval notification.', {
+        operation: 'applications.approve.email_notification_read',
+        error_code: previousNotificationError.code || 'database_query_failed',
+      });
+    } else {
+      const notificationWrite = previousNotification?.id
+        ? await supabase.from('application_notifications')
+          .update(notificationUpdate)
+          .eq('id', previousNotification.id)
+        : await supabase.from('application_notifications').insert({
+          application_id: input.applicationId,
+          notification_type: 'student_approval',
+          recipient_email: input.email.to,
+          ...notificationUpdate,
+        });
+      if (notificationWrite.error) {
+        console.error('Approval email delivery result could not update the notification summary.', {
+          operation: 'applications.approve.email_notification_write',
+          error_code: notificationWrite.error.code || 'database_query_failed',
+        });
+      }
+    }
+  }
+
+  if (!emailResult.success) {
+    return json({
+      success: false,
+      error: `Email delivery failed: ${emailResult.error || 'Email provider did not confirm delivery.'}`,
+      email_status: 'Failed',
+      email_delivered: false,
+      application_status: 'Accepted',
+      approval_completed: true,
+      attempt_id: input.requestId,
+    }, 502);
+  }
+
+  return json({
+    success: true,
+    message: 'Official Admission Approval PDF sent successfully.',
+    email_status: 'Sent with official PDF attachment',
+    pdf_attached: true,
+    application_status: 'Accepted',
+    approval_completed: true,
+    application_reference: input.applicationReference,
+    student_id: input.studentId,
+    attempt_id: input.requestId,
+  });
+};
+
 const approveApplication = async (request: Request, env: Env): Promise<Response> => {
   const auth = await requireAdmin(request, env, 'staff');
   if (isResponse(auth)) return auth;
@@ -2473,63 +2651,106 @@ const approveApplication = async (request: Request, env: Env): Promise<Response>
   const applicationId = requiredString(body.application_id, 'Application ID', 64);
   if (isResponse(applicationId)) return applicationId;
   if (!validId(applicationId)) return errorResponse('Application ID must be a valid UUID.', 400);
+  const requestId = requiredString(body.send_request_id, 'Send request ID', 64);
+  if (isResponse(requestId)) return requestId;
+  if (!validId(requestId)) return errorResponse('Send request ID must be a valid UUID.', 400);
 
   const approverName = optionalString(body.approved_by_name, 'approved_by_name', 300);
   if (isResponse(approverName)) return approverName;
-  if (!isValidJoiningInformationDraft(body.joining_information)) {
-    return errorResponse('Joining information is required to approve an application.', 400);
-  }
-  const joiningInformation: JoiningInformationSettings = {
-    joiningDate: body.joining_information.joiningDate.trim(),
-    classSchedule: body.joining_information.classSchedule.trim(),
-    classTimings: body.joining_information.classTimings.trim(),
-    venue: body.joining_information.venue.trim(),
-  };
-  if (!isValidJoiningInformation(joiningInformation)) {
-    const firstError = Object.values(getJoiningInformationErrors(joiningInformation))[0];
-    return errorResponse(firstError || 'Complete all joining information before approving.', 400);
-  }
-  const { data: savedApplication, error: saveError } = await auth.supabase
+  const { data: currentApplication, error: applicationReadError } = await auth.supabase
     .from('applications')
-    .update({ joining_information: joiningInformation })
+    .select('id,status,email')
     .eq('id', applicationId)
-    .eq('status', 'Pending')
-    .select('id')
     .maybeSingle();
-  if (saveError) {
-    console.error('Unable to persist joining information before approval.', {
-      operation: 'applications.approve.joining_information',
-      error_code: saveError.code || 'database_query_failed',
-    });
-    return errorResponse('Joining information could not be saved; the application was not approved.', 500);
+  if (applicationReadError) {
+    return errorResponse('Unable to load the application for approval or PDF email.', 503);
   }
-  if (!savedApplication) {
-    return errorResponse('The application is no longer pending or available for approval.', 409);
+  if (!currentApplication) return errorResponse('Application not found.', 404);
+
+  let application: Record<string, unknown> | null = null;
+  let issuance: Record<string, unknown> | null = null;
+  if (currentApplication.status === 'Pending') {
+    if (!isValidJoiningInformationDraft(body.joining_information)) {
+      return errorResponse('Joining information is required to approve an application.', 400);
+    }
+    const joiningInformation: JoiningInformationSettings = {
+      joiningDate: body.joining_information.joiningDate.trim(),
+      classSchedule: body.joining_information.classSchedule.trim(),
+      classTimings: body.joining_information.classTimings.trim(),
+      venue: body.joining_information.venue.trim(),
+    };
+    if (!isValidJoiningInformation(joiningInformation)) {
+      const firstError = Object.values(getJoiningInformationErrors(joiningInformation))[0];
+      return errorResponse(firstError || 'Complete all joining information before approving.', 400);
+    }
+    const { data: savedApplication, error: saveError } = await auth.supabase
+      .from('applications')
+      .update({ joining_information: joiningInformation })
+      .eq('id', applicationId)
+      .eq('status', 'Pending')
+      .select('id')
+      .maybeSingle();
+    if (saveError) {
+      console.error('Unable to persist joining information before approval.', {
+        operation: 'applications.approve.joining_information',
+        error_code: saveError.code || 'database_query_failed',
+      });
+      return errorResponse('Joining information could not be saved; the application was not approved.', 500);
+    }
+    if (savedApplication) {
+      const { data: approvalResult, error: approvalError } = await auth.supabase.rpc(
+        'approve_application_with_official_snapshot',
+        {
+          p_application_id: applicationId,
+          p_approver_id: auth.profile.id,
+          p_approver_name: approverName || auth.profile.full_name || 'Authorized Staff',
+          p_joining_information: joiningInformation,
+        },
+      );
+      if (approvalError || !approvalResult || typeof approvalResult !== 'object') {
+        console.error('Unable to atomically approve application and snapshot its document.', {
+          operation: 'applications.approve.official_snapshot',
+          error_code: approvalError?.code || 'invalid_response',
+        });
+        return errorResponse('The application could not be approved and its official document snapshot was not created.', 500);
+      }
+      const result = approvalResult as {
+        application?: Record<string, unknown>;
+        issuance?: Record<string, unknown>;
+      };
+      application = result.application || null;
+      issuance = result.issuance || null;
+    }
   }
-  const { data: approvalResult, error: approvalError } = await auth.supabase.rpc(
-    'approve_application_with_official_snapshot',
-    {
-      p_application_id: applicationId,
-      p_approver_id: auth.profile.id,
-      p_approver_name: approverName || auth.profile.full_name || 'Authorized Staff',
-      p_joining_information: joiningInformation,
-    },
-  );
-  if (approvalError || !approvalResult || typeof approvalResult !== 'object') {
-    console.error('Unable to atomically approve application and snapshot its document.', {
-      operation: 'applications.approve.official_snapshot',
-      error_code: approvalError?.code || 'invalid_response',
-    });
-    return errorResponse('The application could not be approved and its official document snapshot was not created.', 500);
+
+  if (!issuance) {
+    const { data: approvedIssuance, error: issuanceError } = await auth.supabase
+      .from('official_document_issuances')
+      .select('id,application_id,application_reference,student_id,snapshot,pdf_object_key,status,version_number,issuance_type')
+      .eq('application_id', applicationId)
+      .eq('issuance_type', 'approval')
+      .order('version_number', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (issuanceError) {
+      return errorResponse('Unable to load the approved Official PDF snapshot.', 503);
+    }
+    if (!approvedIssuance) {
+      return currentApplication.status === 'Pending'
+        ? errorResponse('The application is no longer pending or available for approval.', 409)
+        : errorResponse('No approved Official PDF snapshot is available for this application.', 409);
+    }
+    issuance = approvedIssuance;
   }
-  const result = approvalResult as {
-    application?: Record<string, unknown>;
-    issuance?: Record<string, unknown>;
-  };
-  const application = result.application;
-  const issuance = result.issuance;
-  if (!application || !issuance ||
-    typeof application.student_name !== 'string' ||
+
+  if (!application && issuance.snapshot && typeof issuance.snapshot === 'object' && !Array.isArray(issuance.snapshot)) {
+    const snapshotApplication = (issuance.snapshot as Record<string, unknown>).application;
+    if (snapshotApplication && typeof snapshotApplication === 'object' && !Array.isArray(snapshotApplication)) {
+      application = snapshotApplication as Record<string, unknown>;
+    }
+  }
+  application = application || {};
+  if (typeof application.student_name !== 'string' ||
     typeof application.email !== 'string' ||
     typeof application.application_reference !== 'string' ||
     typeof application.student_id !== 'string' ||
@@ -2545,106 +2766,36 @@ const approveApplication = async (request: Request, env: Env): Promise<Response>
     issuance.snapshot,
     applicationId,
   );
-  if (isResponse(pdfBytes)) return pdfBytes;
+  if (isResponse(pdfBytes)) {
+    const failure = await pdfBytes.json().catch(() => null) as { error?: string } | null;
+    return json({
+      error: failure?.error || 'The Official PDF could not be generated.',
+      application_status: 'Accepted',
+      approval_completed: true,
+    }, pdfBytes.status);
+  }
   const approvalEmail = buildApprovalEmail(issuance.snapshot, pdfBytes);
-  if (isResponse(approvalEmail)) return approvalEmail;
-  const approvalDelivery = await withApplicationErasureWriteLease(
+  if (isResponse(approvalEmail)) {
+    const failure = await approvalEmail.json().catch(() => null) as { error?: string } | null;
+    return json({
+      error: failure?.error || 'The approval email could not be prepared.',
+      application_status: 'Accepted',
+      approval_completed: true,
+    }, approvalEmail.status);
+  }
+  return withApplicationErasureWriteLease(
     auth.supabase,
     applicationId,
-    async () => {
-  const { data: previousNotification, error: previousNotificationError } = await auth.supabase
-    .from('application_notifications')
-    .select('id,status')
-    .eq('application_id', applicationId)
-    .eq('notification_type', 'student_approval')
-    .maybeSingle();
-  if (previousNotificationError) {
-    return errorResponse('Unable to verify the previous approval email result.', 500);
-  }
-  if (previousNotification?.status === 'Sent') {
-    return json({
-      success: true,
-      message: 'Application approved successfully.',
-      email_status: 'Already sent',
-      pdf_attached: true,
-      application_reference: application.application_reference,
-      student_id: application.student_id,
-    });
-  }
-  const attemptId = crypto.randomUUID();
-  const attemptInsert = await auth.supabase.from('official_document_email_attempts').insert({
-    id: attemptId,
-    application_id: applicationId,
-    recipient_email: approvalEmail.to,
-    action_type: 'approval',
-    attempted_by: auth.profile.id,
-  });
-  if (attemptInsert.error) {
-    console.error('Unable to record the official approval email attempt.', {
-      operation: 'applications.approve.email_attempt',
-      error_code: attemptInsert.error.code || 'database_query_failed',
-    });
-    return errorResponse('The application was approved, but its email attempt could not be recorded or sent.', 503);
-  }
-  const emailResult = await sendEmail(env, {
-    ...approvalEmail,
-    templateKey: 'admission_approved',
-    idempotencyKey: `student-approval-${applicationId}`,
-  });
-  const attemptUpdate = await auth.supabase
-    .from('official_document_email_attempts')
-    .update({
-      result: emailResult.success ? 'success' : 'failure',
-      failure_code: emailResult.success ? null : 'email_delivery_failed',
-      completed_at: new Date().toISOString(),
-    })
-    .eq('id', attemptId);
-  if (attemptUpdate.error) {
-    console.error('Unable to record the official approval email result.', {
-      operation: 'applications.approve.email_attempt_result',
-      error_code: attemptUpdate.error.code || 'database_query_failed',
-    });
-    return errorResponse('The approval email was processed, but its attempt result could not be recorded.', 503);
-  }
-  const notificationUpdate = {
-    status: emailResult.success ? 'Sent' : 'Failed',
-    provider_message_id: emailResult.provider_message_id,
-    error_message: emailResult.error || null,
-    sent_at: emailResult.success ? new Date().toISOString() : null,
-    updated_at: new Date().toISOString(),
-  };
-  const notificationWrite = previousNotification?.id
-    ? await auth.supabase.from('application_notifications')
-      .update(notificationUpdate)
-      .eq('id', previousNotification.id)
-    : await auth.supabase.from('application_notifications').insert({
-      application_id: applicationId,
-      notification_type: 'student_approval',
-      recipient_email: approvalEmail.to,
-      ...notificationUpdate,
-    });
-  if (notificationWrite.error) {
-    console.error('Approval email delivery result could not be recorded.', {
-      operation: 'applications.approve.email_result',
-      error_code: notificationWrite.error.code || 'database_query_failed',
-    });
-    return errorResponse('The approval email was processed, but its delivery result could not be recorded.', 500);
-  }
-
-  return json({
-    success: true,
-    message: 'Application approved successfully.',
-    email_status: emailResult.success
-      ? 'Sent with official PDF attachment'
-      : `Failed: ${emailResult.error || 'Email provider did not confirm delivery.'}`,
-    pdf_attached: true,
-    application_reference: application.application_reference,
-    student_id: application.student_id,
-  });
-    },
+    () => recordApprovalEmailDelivery(auth.supabase, env, {
+      applicationId,
+      applicationReference: application.application_reference as string,
+      studentId: application.student_id as string,
+      requestId,
+      actorId: auth.profile.id,
+      actionType: 'approval',
+      email: approvalEmail,
+    }),
   );
-  if (isResponse(approvalDelivery)) return approvalDelivery;
-  return approvalDelivery;
 };
 
 const resendOfficialApprovalPdf = async (
@@ -2655,6 +2806,11 @@ const resendOfficialApprovalPdf = async (
   const auth = await requireAdmin(request, env, 'staff');
   if (isResponse(auth)) return auth;
   if (!validId(applicationId)) return errorResponse('Application ID must be a valid UUID.', 400);
+  const body = await parseJson(request);
+  if (isResponse(body)) return body;
+  const requestId = requiredString(body.send_request_id, 'Send request ID', 64);
+  if (isResponse(requestId)) return requestId;
+  if (!validId(requestId)) return errorResponse('Send request ID must be a valid UUID.', 400);
 
   return withApplicationErasureWriteLease(auth.supabase, applicationId, async () => {
     const { data: application, error: applicationError } = await auth.supabase
@@ -2676,42 +2832,7 @@ const resendOfficialApprovalPdf = async (
     if (typeof application.email !== 'string' || !application.email.trim()) {
       return errorResponse('This application has no registered email address.', 422);
     }
-
-    const attemptId = crypto.randomUUID();
     const recipientEmail = application.email.trim();
-    const attemptInsert = await auth.supabase.from('official_document_email_attempts').insert({
-      id: attemptId,
-      application_id: applicationId,
-      recipient_email: recipientEmail,
-      action_type: 'resend_official_pdf',
-      attempted_by: auth.profile.id,
-    });
-    if (attemptInsert.error) {
-      console.error('Unable to record the official PDF resend attempt.', {
-        operation: 'applications.official_pdf_resend.attempt',
-        error_code: attemptInsert.error.code || 'database_query_failed',
-      });
-      return errorResponse('The resend attempt could not be recorded, so no email was sent.', 503);
-    }
-
-    const failAttempt = async (failureCode: string, response: Response): Promise<Response> => {
-      const { error } = await auth.supabase
-        .from('official_document_email_attempts')
-        .update({
-          result: 'failure',
-          failure_code: failureCode,
-          completed_at: new Date().toISOString(),
-        })
-        .eq('id', attemptId);
-      if (error) {
-        console.error('Unable to record the official PDF resend failure.', {
-          operation: 'applications.official_pdf_resend.result',
-          error_code: error.code || 'database_query_failed',
-        });
-        return errorResponse('The PDF resend failed, and its result could not be recorded.', 503);
-      }
-      return response;
-    };
 
     const { data: issuance, error: issuanceError } = await auth.supabase
       .from('official_document_issuances')
@@ -2726,18 +2847,18 @@ const resendOfficialApprovalPdf = async (
         operation: 'applications.official_pdf_resend.issuance_read',
         error_code: issuanceError.code || 'database_query_failed',
       });
-      return failAttempt('issuance_read_failed', errorResponse('Unable to load the approved document for resend.', 503));
+      return errorResponse('Unable to load the approved document for resend.', 503);
     }
     if (!issuance?.snapshot || typeof issuance.snapshot !== 'object' || Array.isArray(issuance.snapshot)) {
-      return failAttempt('issuance_missing', errorResponse('No approved official document is available to resend.', 404));
+      return errorResponse('No approved official document is available to resend.', 404);
     }
 
     const settings = await loadOfficialDocumentSettings(auth.supabase);
-    if (isResponse(settings)) return failAttempt('settings_read_failed', settings);
+    if (isResponse(settings)) return settings;
     const sourceSnapshot = issuance.snapshot as Record<string, unknown>;
     const sourceApplication = sourceSnapshot.application;
     if (!sourceApplication || typeof sourceApplication !== 'object' || Array.isArray(sourceApplication)) {
-      return failAttempt('snapshot_invalid', errorResponse('The approved document snapshot is incomplete.', 500));
+      return errorResponse('The approved document snapshot is incomplete.', 500);
     }
     const resendSnapshot = {
       ...sourceSnapshot,
@@ -2748,40 +2869,18 @@ const resendOfficialApprovalPdf = async (
       },
     };
     const pdfBytes = await generatePdfFromSnapshot(env, resendSnapshot);
-    if (isResponse(pdfBytes)) return failAttempt('pdf_generation_failed', pdfBytes);
+    if (isResponse(pdfBytes)) return pdfBytes;
     const approvalEmail = buildApprovalEmail(resendSnapshot, pdfBytes);
-    if (isResponse(approvalEmail)) return failAttempt('email_content_invalid', approvalEmail);
+    if (isResponse(approvalEmail)) return approvalEmail;
 
-    const emailResult = await sendEmail(env, {
-      ...approvalEmail,
-      templateKey: 'admission_approved',
-    });
-    const { error: attemptUpdateError } = await auth.supabase
-      .from('official_document_email_attempts')
-      .update({
-        result: emailResult.success ? 'success' : 'failure',
-        failure_code: emailResult.success ? null : 'email_delivery_failed',
-        completed_at: new Date().toISOString(),
-      })
-      .eq('id', attemptId);
-    if (attemptUpdateError) {
-      console.error('Unable to record the official PDF resend result.', {
-        operation: 'applications.official_pdf_resend.result',
-        error_code: attemptUpdateError.code || 'database_query_failed',
-      });
-      return errorResponse('The email was processed, but its resend result could not be recorded.', 503);
-    }
-    if (!emailResult.success) {
-      return errorResponse(
-        'Unable to resend the Official Admission Approval PDF. Email delivery was not confirmed; you can safely try again.',
-        502,
-      );
-    }
-    return json({
-      success: true,
-      message: 'Official Admission Approval PDF sent successfully.',
-      email_status: 'Sent',
-      attempt_id: attemptId,
+    return recordApprovalEmailDelivery(auth.supabase, env, {
+      applicationId,
+      applicationReference: String((sourceApplication as Record<string, unknown>).application_reference || ''),
+      studentId: String((sourceApplication as Record<string, unknown>).student_id || ''),
+      requestId,
+      actorId: auth.profile.id,
+      actionType: 'resend_official_pdf',
+      email: approvalEmail,
     });
   });
 };
