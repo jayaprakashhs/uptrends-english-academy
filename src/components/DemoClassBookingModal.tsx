@@ -2,18 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { isValidIndianMobileNumber } from '../../demo-class-request';
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
+import type { Program } from '../types';
 import { PremiumDropdown } from './PremiumDropdown';
 import { RequiredMark } from './RequiredMark';
 
 interface DemoClassBookingModalProps {
   isOpen: boolean;
   onClose: () => void;
+  programs: Program[];
+  programsLoading: boolean;
+  programsError: string | null;
 }
 
 interface DemoClassForm {
   full_name: string;
   mobile: string;
   email: string;
+  program_name: string;
   qualification_category: '' | 'Student' | 'Graduate' | 'Working';
   parent_name: string;
   school_or_college_name: string;
@@ -30,6 +35,7 @@ const emptyForm: DemoClassForm = {
   full_name: '',
   mobile: '',
   email: '',
+  program_name: '',
   qualification_category: '',
   parent_name: '',
   school_or_college_name: '',
@@ -44,13 +50,20 @@ const emptyForm: DemoClassForm = {
 
 const inputClassName = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100';
 
-export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ isOpen, onClose }) => {
+export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
+  isOpen,
+  onClose,
+  programs,
+  programsLoading,
+  programsError,
+}) => {
   const [form, setForm] = useState<DemoClassForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const dateOfBirthInputRef = React.useRef<HTMLInputElement | null>(null);
   const contactValidation = useContactDuplicateValidation(form.email, form.mobile, isOpen);
+  const availablePrograms = programs.filter((program) => program.is_published);
 
   useEffect(() => {
     if (!isOpen) {
@@ -95,6 +108,10 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
     setError(null);
     if (!isValidIndianMobileNumber(form.mobile)) {
       setError('Enter a valid Indian mobile number.');
+      return;
+    }
+    if (!form.program_name || !availablePrograms.some((program) => program.title === form.program_name)) {
+      setError('Please select an available program.');
       return;
     }
     const [emailResult, mobileResult] = await Promise.all([
@@ -192,6 +209,31 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
                 <input name="email" type="email" value={form.email} onChange={updateForm} onBlur={() => void contactValidation.validateEmail(form.email)} aria-invalid={Boolean(contactValidation.emailCheck.error)} aria-describedby="demo-email-validation" required maxLength={320} autoComplete="email" className={`${inputClassName} ${contactValidation.emailCheck.error ? 'border-rose-600' : ''}`} />
                 <ContactValidationMessage id="demo-email-validation" state={contactValidation.emailCheck} />
               </label>
+              <div className="min-w-0 text-xs font-bold text-slate-700">
+                <label htmlFor="demo-program">Program of Interest <RequiredMark /></label>
+                <PremiumDropdown
+                  id="demo-program"
+                  name="program_name"
+                  aria-label="Program of Interest"
+                  aria-describedby="demo-program-status"
+                  value={form.program_name}
+                  onChange={(value) => setForm((current) => ({ ...current, program_name: value }))}
+                  required
+                  disabled={programsLoading || Boolean(programsError) || availablePrograms.length === 0}
+                  placeholder="Select a Program"
+                  className={inputClassName}
+                  options={availablePrograms.map((program) => ({ value: program.title, label: program.title }))}
+                />
+                <p id="demo-program-status" className="mt-1 text-xs font-normal text-slate-500" role={programsError ? 'alert' : 'status'} aria-live="polite">
+                  {programsLoading
+                    ? 'Loading programs...'
+                    : programsError
+                      ? `Programs could not be loaded. ${programsError}`
+                      : availablePrograms.length === 0
+                        ? 'No programs are currently available.'
+                        : ''}
+                </p>
+              </div>
               <div className="text-xs font-bold text-slate-700">
                 <label htmlFor="demo-qualification-category">Qualification Category <RequiredMark /></label>
                 <PremiumDropdown
@@ -268,7 +310,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || programsLoading || Boolean(programsError) || availablePrograms.length === 0}
               className="form-submit-button w-full rounded-xl bg-orange-600 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? (

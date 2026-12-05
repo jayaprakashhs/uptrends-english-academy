@@ -23,6 +23,7 @@ const requestBase = {
   full_name: 'Test Applicant',
   mobile: '+91 90000 00000',
   email: 'applicant@example.com',
+  program_name: 'General English',
   qualification_category: 'Student',
   parent_name: 'Parent Name',
   school_or_college_name: 'Test College',
@@ -75,9 +76,16 @@ test('accepts student demo requests with student-specific fields', () => {
   assert.equal(result.valid, true);
   if (result.valid) {
     assert.equal(result.value.qualification_category, 'Student');
+    assert.equal(result.value.program_name, 'General English');
     assert.equal(result.value.parent_name, 'Parent Name');
     assert.equal(result.value.school_or_college_name, 'Test College');
   }
+});
+
+test('requires a program of interest for demo class requests', () => {
+  const result = validateDemoClassRequest({ ...requestBase, program_name: '' });
+  assert.equal(result.valid, false);
+  if (!result.valid) assert.match(result.error, /Program of interest is required/);
 });
 
 test('requires only qualification-category-specific fields', () => {
@@ -132,6 +140,19 @@ test('demo booking date field opens its native picker across the input area', as
   assert.match(modal, /<input ref=\{dateOfBirthInputRef\} name="date_of_birth" type="date"[\s\S]*?onClick=\{openDatePicker\}[\s\S]*?required max=\{today\}/);
 });
 
+test('demo booking modal uses the callback Programs data and requires a selection', async () => {
+  const [app, modal, callback] = await Promise.all([
+    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/DemoClassBookingModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/CallbackModal.tsx', import.meta.url), 'utf8'),
+  ]);
+  assert.match(app, /<DemoClassBookingModal[\s\S]*?programs=\{programs\}[\s\S]*?programsLoading=\{publicStatuses\.programs\.loading\}[\s\S]*?programsError=\{publicStatuses\.programs\.error\}/);
+  assert.match(modal, /programs\.filter\(\(program\) => program\.is_published\)/);
+  assert.match(modal, /placeholder="Select a Program"/);
+  assert.match(modal, /name="program_name"[\s\S]*?required/);
+  assert.match(callback, /programs\.filter\(\(program\) => program\.is_published\)/);
+});
+
 test('demo request API validates data before touching storage or database', async () => {
   const response = await handleApiRequest(new Request('https://academy.example/api/demo-class-requests', {
     method: 'POST',
@@ -140,6 +161,14 @@ test('demo request API validates data before touching storage or database', asyn
   }), {});
   assert.equal(response.status, 400);
   assert.match((await response.json() as { error: string }).error, /Indian mobile number/);
+
+  const missingProgram = await handleApiRequest(new Request('https://academy.example/api/demo-class-requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...requestBase, program_name: '' }),
+  }), {});
+  assert.equal(missingProgram.status, 400);
+  assert.match((await missingProgram.json() as { error: string }).error, /Program of interest is required/);
 });
 
 test('demo request admin endpoint remains protected when server credentials are missing', async () => {
@@ -178,6 +207,15 @@ test('demo request notes migration adds a nullable field without modifying exist
     'utf8',
   );
   assert.match(migration, /BEGIN;[\s\S]*ADD COLUMN IF NOT EXISTS internal_notes TEXT;[\s\S]*COMMIT;/);
+  assert.doesNotMatch(migration, /\b(?:UPDATE|DELETE|DROP)\b/i);
+});
+
+test('demo request program migration adds a nullable field without modifying existing records', async () => {
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261206000002_demo_class_request_program_name.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /BEGIN;[\s\S]*ADD COLUMN IF NOT EXISTS program_name TEXT;[\s\S]*COMMIT;/);
   assert.doesNotMatch(migration, /\b(?:UPDATE|DELETE|DROP)\b/i);
 });
 
@@ -247,6 +285,7 @@ test('stores demo requests separately and sends independent applicant and academ
     const savedRequest = databaseRequests.find(({ url }) => url.includes('/rest/v1/demo_class_requests?'));
     assert.ok(savedRequest);
     assert.equal((savedRequest.body as Record<string, unknown>).status, 'Pending');
+    assert.equal((savedRequest.body as Record<string, unknown>).program_name, 'General English');
     assert.equal('photo_object_key' in (savedRequest.body as Record<string, unknown>), false);
     assert.equal(databaseRequests.some(({ url }) =>
       url.includes('/rest/v1/request_email_notifications?')), false);
@@ -266,6 +305,7 @@ test('stores demo requests separately and sends independent applicant and academ
     assert.match(emailMessages[0].html, /Free Demo Class Request Received/);
     assert.match(emailMessages[0].html, /Pending/);
     assert.match(emailMessages[0].html, /Test Applicant/);
+    assert.match(emailMessages[0].html, /General English/);
     assert.match(emailMessages[1].html, /New Free Demo Class Request/);
     assert.match(emailMessages[1].html, /applicant@example\.com/);
     assert.equal(databaseRequests.some(({ url }) => /\/(?:applications|application_notifications)\b/.test(url)), false);

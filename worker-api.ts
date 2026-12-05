@@ -1425,7 +1425,7 @@ const READ_COLUMNS = {
   media: 'id,media_type,title,caption,r2_object_key,media_url,youtube_url,youtube_video_id,cover_image_url,alt_text,audience_tag,is_published,display_order,created_at,updated_at',
   faqs: 'id,question,answer,is_published,display_order,created_at,updated_at',
   applications: 'id,application_reference,student_id,student_name,mobile,email,qualification,qualification_category,parent_phone,parent_email,school_name,college_name,occupation,place,city,program_id,program_name,date_of_birth,address,photo_object_key,photo_data_url,message,status,approved_by_name,approved_at,joining_information,created_at',
-  demoClassRequests: 'id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at',
+  demoClassRequests: 'id,full_name,mobile,email,program_name,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at',
   notifications: 'id,application_id,notification_type,recipient_email,status,provider_message_id,error_message,pdf_attached,sent_at,created_at,updated_at,official_document_issuance_id',
   callbacks: 'id,full_name,mobile,email,program_name,preferred_contact_time,message,consent,status,internal_notes,created_at,updated_at',
   profiles: 'id,email,full_name,role,is_active,created_at,updated_at',
@@ -2347,7 +2347,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
     return errorResponse('Unable to save the demo class request. Please try again.', 500);
   }
 
-  const { full_name, email, mobile, qualification_category, educational_qualification, city } = requestRecord;
+  const { full_name, email, mobile, program_name, qualification_category, educational_qualification, city } = requestRecord;
   const requestDate = new Intl.DateTimeFormat('en-IN', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -2367,7 +2367,8 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
         status: 'Pending',
         actionMessage: 'Our team will contact you soon to discuss the demo class schedule and next steps.',
         details: [
-          { label: 'Program', value: educational_qualification },
+          { label: 'Program', value: program_name },
+          { label: 'Qualification / Course', value: educational_qualification },
           { label: 'Request Date', value: requestDate },
         ],
       },
@@ -2386,6 +2387,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
           { label: 'Student', value: full_name },
           { label: 'Mobile', value: mobile },
           { label: 'Email', value: email },
+          { label: 'Program', value: program_name },
           { label: 'Category', value: qualification_category },
           { label: 'Qualification / Course', value: educational_qualification },
           { label: 'City', value: city },
@@ -3278,7 +3280,7 @@ const updateDemoClassRequestStatus = async (
     .from('demo_class_requests')
     .update({ status: body.status, updated_by_user_id: auth.profile.id })
     .eq('id', id)
-    .select('id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at')
+    .select('id,full_name,mobile,email,program_name,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at')
     .maybeSingle();
   if (error) return errorResponse(`Unable to update demo request status: ${error.message}`, 500);
   return data ? json(data) : errorResponse('Demo class request not found.', 404);

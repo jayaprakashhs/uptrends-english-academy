@@ -6,6 +6,7 @@ export interface DemoClassRequestInput {
   full_name: string;
   mobile: string;
   email: string;
+  program_name: string;
   qualification_category: DemoClassQualificationCategory;
   parent_name: string | null;
   school_or_college_name: string | null;
@@ -63,6 +64,7 @@ export const validateDemoClassRequest = (input: unknown): ValidationResult => {
     ['full_name', 'Full name', 150],
     ['mobile', 'Mobile number', 30],
     ['email', 'Email address', 320],
+    ['program_name', 'Program of interest', 300],
     ['educational_qualification', 'Educational qualification / course', 200],
     ['date_of_birth', 'Date of birth', 10],
     ['address', 'Address', 2000],
@@ -76,6 +78,7 @@ export const validateDemoClassRequest = (input: unknown): ValidationResult => {
   const fullName = (body.full_name as string).trim();
   const mobile = (body.mobile as string).trim();
   const email = (body.email as string).trim();
+  const programName = (body.program_name as string).trim();
   const educationalQualification = (body.educational_qualification as string).trim();
   const dateOfBirth = (body.date_of_birth as string).trim();
   const address = (body.address as string).trim();
@@ -127,6 +130,7 @@ export const validateDemoClassRequest = (input: unknown): ValidationResult => {
       full_name: fullName,
       mobile,
       email,
+      program_name: programName,
       qualification_category: category,
       parent_name: category === 'Student' ? parentName.value : null,
       school_or_college_name: category === 'Student' ? schoolOrCollege.value : null,

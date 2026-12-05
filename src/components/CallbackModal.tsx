@@ -1,24 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, PhoneCall, CheckCircle, AlertCircle, Clock, Send } from 'lucide-react';
 import { isValidContactEmail, normalizeIndianMobileNumber } from '../../contact-validation';
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
+import type { Program } from '../types';
 import { RequiredMark } from './RequiredMark';
 
 interface CallbackModalProps {
   isOpen: boolean;
   onClose: () => void;
   prefilledProgram?: string;
+  programs: Program[];
+  programsLoading: boolean;
+  programsError: string | null;
 }
 
 export const CallbackModal: React.FC<CallbackModalProps> = ({
   isOpen,
   onClose,
-  prefilledProgram = 'General Spoken English',
+  prefilledProgram = '',
+  programs,
+  programsLoading,
+  programsError,
 }) => {
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
-  const [programName, setProgramName] = useState(prefilledProgram);
+  const [programName, setProgramName] = useState('');
   const [preferredTime, setPreferredTime] = useState<'Morning' | 'Afternoon' | 'Evening'>('Morning');
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(true);
@@ -26,13 +33,38 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const modalWasOpen = useRef(false);
+  const previousPrefilledProgram = useRef(prefilledProgram);
+  const hasPendingProgramPrefill = useRef(false);
+  const availablePrograms = programs.filter((program) => program.is_published);
   const contactValidation = useContactDuplicateValidation(email, mobile, isOpen);
+
+  useEffect(() => {
+    const shouldPrefill = isOpen && (
+      !modalWasOpen.current ||
+      previousPrefilledProgram.current !== prefilledProgram
+    );
+    modalWasOpen.current = isOpen;
+    previousPrefilledProgram.current = prefilledProgram;
+
+    if (shouldPrefill) hasPendingProgramPrefill.current = true;
+    if (!isOpen || programsLoading || !hasPendingProgramPrefill.current) return;
+
+    const matchingProgram = availablePrograms.find((program) => program.title === prefilledProgram);
+    setProgramName(matchingProgram?.title ?? '');
+    hasPendingProgramPrefill.current = false;
+  }, [isOpen, prefilledProgram, programs, programsLoading]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (!programName || !availablePrograms.some((program) => program.title === programName)) {
+      setError('Please select an available program.');
+      return;
+    }
 
     if (!fullName.trim() || !mobile.trim()) {
       setError('Please provide your full name and a valid mobile number.');
@@ -203,15 +235,36 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Program of Interest
+                <label htmlFor="callback-program" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Program of Interest <RequiredMark />
                 </label>
-                <input
-                  type="text"
+                <select
+                  id="callback-program"
+                  required
                   value={programName}
                   onChange={(e) => setProgramName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-orange-500 text-sm bg-slate-50"
-                />
+                  disabled={programsLoading || Boolean(programsError) || availablePrograms.length === 0}
+                  aria-describedby="callback-program-status"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-orange-500 text-sm bg-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+                >
+                  <option value="" disabled>
+                    Select a Program
+                  </option>
+                  {availablePrograms.map((program) => (
+                    <option key={program.id} value={program.title}>
+                      {program.title}
+                    </option>
+                  ))}
+                </select>
+                <p id="callback-program-status" className="mt-1 text-xs text-slate-500" role={programsError ? 'alert' : 'status'} aria-live="polite">
+                  {programsLoading
+                    ? 'Loading programs...'
+                    : programsError
+                      ? `Programs could not be loaded. ${programsError}`
+                      : availablePrograms.length === 0
+                        ? 'No programs are currently available.'
+                        : ''}
+                </p>
               </div>
 
               <div>
@@ -270,7 +323,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={loading || contactValidation.emailCheck.checking || contactValidation.mobileCheck.checking}
+                  disabled={loading || programsLoading || Boolean(programsError) || availablePrograms.length === 0 || contactValidation.emailCheck.checking || contactValidation.mobileCheck.checking}
                   className="form-submit-button w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm shadow-md transition-all disabled:opacity-50 cursor-pointer"
                 >
                   {loading ? (

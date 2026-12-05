@@ -122,6 +122,7 @@ const publicContactSubmissions: Array<{
       full_name: 'Test Student',
       mobile: '0091 98765 43210',
       email: '  STUDENT@EXAMPLE.COM ',
+      program_name: 'General English',
       qualification_category: 'Student',
       parent_name: 'Parent Name',
       school_or_college_name: 'Test College',

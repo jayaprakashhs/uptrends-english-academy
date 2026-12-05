@@ -79,6 +79,12 @@ authenticated admin API; the endpoint updates only the notes field. Existing
 RLS and grants keep direct browser-role access revoked, and notes are not
 included in public demo-request responses or applicant email notifications.
 
+Apply `supabase/migrations/20261206000002_demo_class_request_program_name.sql`
+to add the nullable `program_name` field used by new demo requests. The field
+is nullable so existing requests remain unchanged; new public submissions
+require an available program. The demo and callback forms use the same
+published Programs catalogue.
+
 The existing `APPLICATION_NOTIFICATION_EMAIL`, `RESEND_API_KEY`, and
 `RESEND_FROM_EMAIL` settings are used for demo-request email notifications. No
 new environment variables are required.

@@ -77,7 +77,7 @@ export function App() {
 
   // Global Callback Modal State
   const [callbackOpen, setCallbackOpen] = useState(false);
-  const [callbackProgram, setCallbackProgram] = useState<string>('General English Training');
+  const [callbackProgram, setCallbackProgram] = useState('');
   const [demoClassModalOpen, setDemoClassModalOpen] = useState(false);
 
   // Global Video Modal State
@@ -277,7 +277,7 @@ export function App() {
   }, [branding]);
 
   const openCallbackModal = (progName?: string) => {
-    setCallbackProgram(progName || 'General English Training');
+    setCallbackProgram(progName || '');
     setCallbackOpen(true);
   };
 
@@ -514,11 +514,17 @@ export function App() {
         isOpen={callbackOpen}
         onClose={() => setCallbackOpen(false)}
         prefilledProgram={callbackProgram}
+        programs={programs}
+        programsLoading={publicStatuses.programs.loading}
+        programsError={publicStatuses.programs.error}
       />
 
       <DemoClassBookingModal
         isOpen={demoClassModalOpen}
         onClose={() => setDemoClassModalOpen(false)}
+        programs={programs}
+        programsLoading={publicStatuses.programs.loading}
+        programsError={publicStatuses.programs.error}
       />
 
       <VideoModal
