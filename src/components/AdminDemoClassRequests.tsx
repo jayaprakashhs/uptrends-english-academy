@@ -396,8 +396,8 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <th scope="col" className="px-4 py-3.5">Qualification</th>
                     <th scope="col" className="px-4 py-3.5">Submitted</th>
                     <th scope="col" className="px-4 py-3.5">Status</th>
-                    <th scope="col" className="w-72 px-4 py-3.5">Notes</th>
-                    <th scope="col" className="px-4 py-3.5 text-right">Actions</th>
+                    <th scope="col" className="w-56 px-4 py-3.5">Notes</th>
+                    <th scope="col" className="w-40 py-3.5 pl-2 pr-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -445,10 +445,10 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                           />
                         </div>
                       </td>
-                      <td className="w-72 max-w-72 px-4 py-4">
+                      <td className="w-56 max-w-56 px-4 py-4">
                         {renderNotes(request)}
                       </td>
-                      <td className="px-4 py-4">
+                      <td className="w-40 py-4 pl-2 pr-4">
                         <div className="flex justify-end gap-2">
                           {canDelete && (
                             <button

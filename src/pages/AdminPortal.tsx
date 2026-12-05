@@ -3239,8 +3239,8 @@ const res = await fetchAdmin(url, {
                             <th scope="col" className="px-4 py-4">Message</th>
                             <th scope="col" className="px-4 py-4">Received</th>
                             <th scope="col" className="px-4 py-4">Status</th>
-                            <th scope="col" className="w-72 px-4 py-4">Notes</th>
-                            <th scope="col" className="px-5 py-4 text-right">Actions</th>
+                            <th scope="col" className="w-56 px-4 py-4">Notes</th>
+                            <th scope="col" className="w-48 py-4 pl-2 pr-4 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -3285,8 +3285,8 @@ const res = await fetchAdmin(url, {
                                   options={(['Pending', 'Contacted', 'Completed'] as const).map((status) => ({ value: status, label: status }))}
                                 />
                               </td>
-                              <td className="px-4 py-4">{renderCallbackNotes(callback)}</td>
-                              <td className="px-5 py-4">
+                              <td className="w-56 max-w-56 px-4 py-4">{renderCallbackNotes(callback)}</td>
+                              <td className="w-48 py-4 pl-2 pr-4">
                                 <div className="flex justify-end gap-2">
                                   <button type="button" disabled={loading} onClick={() => setSelectedCallback(callback)} className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 font-bold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">View</button>
                                   <button
