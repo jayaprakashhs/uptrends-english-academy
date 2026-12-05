@@ -8,6 +8,7 @@ import {
   type PDFImage,
   type PDFPage,
 } from 'pdf-lib';
+import { formatJoiningDateForEmail } from './joining-information';
 import { SOCIAL_LINKS } from './src/lib/socialLinks';
 
 export type OfficialFontFamily = 'Helvetica' | 'TimesRoman' | 'Courier';
@@ -984,7 +985,7 @@ export async function generateOfficialPdf({
   const drawJoining = () => {
     const joiningFields = joiningInformation
       ? [
-        { label: 'JOINING DATE', value: joiningInformation.joiningDate },
+        { label: 'JOINING DATE', value: formatJoiningDateForEmail(joiningInformation.joiningDate) },
         { label: 'CLASS SCHEDULE', value: joiningInformation.classSchedule },
         { label: 'CLASS TIMINGS', value: joiningInformation.classTimings },
         { label: 'VENUE', value: joiningInformation.venue },

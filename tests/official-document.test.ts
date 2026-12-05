@@ -203,6 +203,25 @@ test('admission approval PDF contains real student details without fee or paymen
   assert.deepEqual(contentOrder, [...contentOrder].sort((left, right) => left - right));
 });
 
+test('official PDF formats the joining date as an ordinal calendar date', async () => {
+  const bytes = await generateOfficialPdf({
+    settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    student,
+    course: selectedCourse,
+    joiningInformation: {
+      joiningDate: '2026-12-07',
+      classSchedule: 'Monday to Friday',
+      classTimings: '2:00 PM – 3:00 PM',
+      venue: 'Davanagere Ram & Co Circle',
+    },
+  });
+  const text = decodePdfText(bytes);
+
+  assert.match(text, /JOINING DATE/);
+  assert.match(text, /7th December 2026/);
+  assert.doesNotMatch(text, /2026-12-07/);
+});
+
 test('official PDF uses branded header and footer and omits a missing-photo placeholder', async () => {
   const bytes = await generateOfficialPdf({
     settings: {
@@ -828,7 +847,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.match(attachedText, /UEA-STU-2026-0001/);
   assert.match(attachedText, /01 February 2026/);
   assert.doesNotMatch(attachedText, /\b(?:document\s*)?version\s*[:#-]?\s*\d+\b/i);
-  assert.match(attachedText, /2026-02-01/);
+  assert.match(attachedText, /1st February 2026/);
   assert.match(attachedText, /Monday to Saturday/);
   assert.match(attachedText, /8:00 AM/);
   assert.match(attachedText, /Davanagere/);
@@ -1549,7 +1568,7 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.match(pdfText, /CURRENT SAVED RESEND HEADING/);
     assert.match(pdfText, /This currently saved clause must appear on each resent official PDF/);
     assert.match(pdfText, /IELTS Preparation/);
-    assert.match(pdfText, /2026-02-01/);
+    assert.match(pdfText, /1st February 2026/);
     assert.match(pdfText, /Davanagere Ram & Co Circle/);
     assert.doesNotMatch(pdfText, /OLD SNAPSHOT HEADING|FEE BREAKDOWN|Net Payable Amount/);
   }
