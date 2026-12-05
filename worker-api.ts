@@ -1290,17 +1290,14 @@ const generatePdfFromSnapshot = async (
     }
     assets.studentPhoto = { bytes: photo.bytes, mime: photo.mime as 'image/jpeg' | 'image/png' };
   }
-  if (settings.layout.showLogo && snapshot.historical_recovery?.is_historical_recovery === true) {
+  if (snapshot.historical_recovery?.is_historical_recovery === true) {
     const logo = await loadCurrentBrandingLogo(env);
-    if (isResponse(logo)) return logo;
-    assets.logo = logo;
-  } else if (settings.layout.showLogo && settings.logoObjectKey) {
+    if (!isResponse(logo)) assets.logo = logo;
+  } else if (settings.logoObjectKey) {
     const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-    if (isResponse(logo)) return logo;
-    if (logo.mime === 'image/webp') {
-      return errorResponse('The configured PDF logo must be JPEG or PNG.', 422);
+    if (!isResponse(logo) && (logo.mime === 'image/png' || logo.mime === 'image/jpeg')) {
+      assets.logo = { bytes: logo.bytes, mime: logo.mime };
     }
-    assets.logo = { bytes: logo.bytes, mime: logo.mime as 'image/jpeg' | 'image/png' };
   }
   if (settings.layout.showDecorations && settings.graphicObjectKey) {
     const graphic = await readPrivateR2Object(env, settings.graphicObjectKey, 'official-document-assets');
@@ -4062,20 +4059,16 @@ const previewOfficialDocument = async (
   if (isResponse(settings)) return settings;
 
   const assets: Parameters<typeof generateOfficialPdf>[0]['assets'] = {};
-  if (settings.layout.showLogo) {
-    if (body.logo_file_base64 !== undefined) {
-      const logo = decodeImage(body.logo_file_base64, MAX_BRANDING_LOGO_HERO_IMAGE_BYTES);
-      if (isResponse(logo)) return logo;
-      if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
-        return errorResponse('Official PDF logos must be JPEG or PNG images.', 400);
-      }
-      assets.logo = { bytes: logo.bytes, mime: logo.mime };
-    } else if (settings.logoObjectKey) {
-      const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-      if (isResponse(logo)) return logo;
-      if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
-        return errorResponse('The configured PDF logo must be JPEG or PNG.', 422);
-      }
+  if (body.logo_file_base64 !== undefined) {
+    const logo = decodeImage(body.logo_file_base64, MAX_BRANDING_LOGO_HERO_IMAGE_BYTES);
+    if (isResponse(logo)) return logo;
+    if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
+      return errorResponse('Official PDF logos must be JPEG or PNG images.', 400);
+    }
+    assets.logo = { bytes: logo.bytes, mime: logo.mime };
+  } else if (settings.logoObjectKey) {
+    const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
+    if (!isResponse(logo) && (logo.mime === 'image/png' || logo.mime === 'image/jpeg')) {
       assets.logo = { bytes: logo.bytes, mime: logo.mime };
     }
   }

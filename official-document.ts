@@ -223,13 +223,19 @@ export async function generateOfficialPdf({
   let page!: PDFPage;
   let y: number;
   let logoImage: PDFImage | null = null;
+  let watermarkImage: PDFImage | null = null;
   let studentPhoto: PDFImage | null = null;
   let decorativeGraphic: PDFImage | null = null;
 
-  if (assets?.logo && settings.layout.showLogo) {
-    logoImage = assets.logo.mime === 'image/png'
-      ? await pdf.embedPng(assets.logo.bytes)
-      : await pdf.embedJpg(assets.logo.bytes);
+  if (assets?.logo) {
+    try {
+      watermarkImage = assets.logo.mime === 'image/png'
+        ? await pdf.embedPng(assets.logo.bytes)
+        : await pdf.embedJpg(assets.logo.bytes);
+    } catch {
+      watermarkImage = null;
+    }
+    if (settings.layout.showLogo) logoImage = watermarkImage;
   }
   if (assets?.studentPhoto && settings.layout.showStudentPhoto) {
     studentPhoto = assets.studentPhoto.mime === 'image/png'
@@ -250,6 +256,21 @@ export async function generateOfficialPdf({
       height: pageHeight,
       color: colors.background,
     });
+    if (watermarkImage) {
+      const scale = Math.min(
+        pageWidth * 0.52 / watermarkImage.width,
+        pageHeight * 0.35 / watermarkImage.height,
+      );
+      const width = watermarkImage.width * scale;
+      const height = watermarkImage.height * scale;
+      target.drawImage(watermarkImage, {
+        x: (pageWidth - width) / 2,
+        y: (pageHeight - height) / 2,
+        width,
+        height,
+        opacity: 0.1,
+      });
+    }
     if (settings.layout.showDecorations) {
       target.drawRectangle({ x: 0, y: pageHeight - 7, width: pageWidth, height: 7, color: colors.lightBlue });
       target.drawRectangle({ x: 0, y: pageHeight - 8.5, width: pageWidth, height: 1.5, color: colors.orange });

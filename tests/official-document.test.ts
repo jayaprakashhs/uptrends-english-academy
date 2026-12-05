@@ -255,7 +255,7 @@ test('official PDF uses branded header and footer and omits a missing-photo plac
   assert.match(text, /Page 1 of 1/);
   assert.match(text, /UEA-APP-2026-0001/);
   assert.doesNotMatch(text, /\bPHOTO\b|Best Wishes!|document\s*version/i);
-  assert.doesNotMatch(source, /\/Subtype\s*\/Image/);
+  assert.match(source, /\/Subtype\s*\/Image/);
   assert.match(commands, /0 0\.6666666666666666 0 rg/);
   assert.doesNotMatch(commands, /0\.07058823529411765 0\.23137254901960785 0\.47058823529411764 rg/);
   assert.doesNotMatch(commands, /1 0\.4196078431372549 0 rg/);
@@ -324,6 +324,72 @@ test('official PDF renders the logo without a backdrop and aligns its padded art
   assert.ok(logoPlacement);
   assert.ok(Math.abs(Number(logoPlacement[1]) + 60 - headingTop - 7.56) < 0.001);
   assert.match(commands, /1 0 0 1 47 [\d.]+ cm[\s\S]*?60 0 0 60 0 0 cm[\s\S]*?\/Image-\d+ Do/);
+});
+
+test('official PDF draws a centered translucent logo watermark behind content on every page', async () => {
+  const finalMarker = 'WATERMARK-MULTIPAGE-SENTINEL';
+  const longDescription = Array.from(
+    { length: 700 },
+    (_, index) => `Approved clause sentence ${index + 1} preserves its complete wording.`,
+  ).join('\n') + `\n${finalMarker}`;
+  const bytes = await generateOfficialPdf({
+    settings: {
+      ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+      termsAndConditions: [{
+        id: 'long-term',
+        title: 'Long approved condition',
+        description: longDescription,
+        displayOrder: 0,
+        isActive: true,
+      }],
+    },
+    student,
+    course: selectedCourse,
+    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+  });
+  const pdf = await PDFDocument.load(bytes);
+  const graphicsStateObjects = pdf.context.enumerateIndirectObjects()
+    .map(([, object]) => object.toString());
+
+  assert.ok(pdf.getPageCount() > 1);
+  assert.ok(graphicsStateObjects.some((object) => /\/ca\s+0\.1\b/.test(object)));
+  for (const [pageIndex, page] of pdf.getPages().entries()) {
+    const commands = decodePageStreams(pdf, pageIndex);
+    const opacityIndex = commands.indexOf('/GS-');
+    const imageIndex = commands.indexOf('/Image-', opacityIndex);
+    const imageEndIndex = commands.indexOf('Do', imageIndex);
+    assert.ok(opacityIndex >= 0 && imageIndex > opacityIndex && imageEndIndex > imageIndex,
+      `Expected a logo image on page ${pageIndex + 1}.`);
+    const watermarkCommands = commands.slice(opacityIndex, imageEndIndex + 2);
+    const placement = watermarkCommands.match(/1 0 0 1 ([\d.]+) ([\d.]+) cm/);
+    const imageScale = [...watermarkCommands.matchAll(/([\d.]+) 0 0 ([\d.]+) 0 0 cm/g)]
+      .find((match) => Number(match[1]) > 1 && Number(match[2]) > 1);
+    assert.ok(placement && imageScale);
+    const x = Number(placement[1]);
+    const y = Number(placement[2]);
+    const width = Number(imageScale[1]);
+    const height = Number(imageScale[2]);
+    const { width: pageWidth, height: pageHeight } = page.getSize();
+    assert.ok(Math.abs(x + width / 2 - pageWidth / 2) < 0.001);
+    assert.ok(Math.abs(y + height / 2 - pageHeight / 2) < 0.001);
+    assert.ok(Math.abs(width - height) < 0.001, 'Expected the square test logo to keep its aspect ratio.');
+    assert.ok(commands.indexOf('/Image-') < commands.indexOf(' Tj'), 'Expected the watermark to be painted before page text.');
+    assert.match(decodePageText(pdf, pageIndex), /Uptrend's English Academy/);
+  }
+});
+
+test('official PDF still generates when the configured logo image cannot be embedded', async () => {
+  const bytes = await generateOfficialPdf({
+    settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    student,
+    course: selectedCourse,
+    assets: { logo: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } },
+  });
+
+  const pdf = await PDFDocument.load(bytes);
+  assert.equal(pdf.getPageCount(), 1);
+  assert.match(decodePdfText(bytes), /UEA-APP-2026-0001/);
+  assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\/Subtype\s*\/Image/);
 });
 
 test('official PDF header keeps the exact academy name on one line beside the right-side graphic', async () => {
@@ -615,6 +681,41 @@ test('official PDF preview loads the latest saved terms and settings without que
     assert.match(text, /Latest saved clause text/);
     assert.doesNotMatch(text, /Test Learner|UEA-STU-2026-0001/);
   });
+});
+
+test('official PDF preview still generates when its saved logo asset is unavailable', async () => {
+  const logoKey = 'official-document-assets/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.png';
+  let r2Reads = 0;
+  const savedSettings = {
+    ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    logoObjectKey: logoKey,
+  };
+  await withAdminFetch('super_admin', async (_request, url) => {
+    if (url.pathname.endsWith('/official_document_settings')) {
+      return Response.json([{ document_data: savedSettings }]);
+    }
+    throw new Error(`Unexpected Supabase request: ${url.pathname}`);
+  }, async () => {
+    const response = await handleApiRequest(
+      authorizedRequest('/api/admin/official-document/preview', 'POST', {}),
+      makeWorkerEnv({
+        APPLICATION_MEDIA: {
+          get: async (key: string) => {
+            assert.equal(key, logoKey);
+            r2Reads += 1;
+            return null;
+          },
+          list: async () => ({ objects: [] }),
+        },
+      }),
+    );
+    assert.equal(response.status, 200);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
+    assert.match(decodePdfText(bytes), /PREVIEW ONLY - NOT AN OFFICIAL STUDENT DOCUMENT/);
+    assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\/Subtype\s*\/Image/);
+  });
+  assert.equal(r2Reads, 1);
 });
 
 test('official document terms migration restricts atomic JSON updates to the Worker service role', async () => {
