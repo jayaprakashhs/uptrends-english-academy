@@ -100,6 +100,7 @@ export interface CallbackRequest {
   message?: string | null;
   consent: boolean;
   status: 'Pending' | 'Contacted' | 'Completed';
+  internal_notes: string | null;
   created_at: string;
 }
 

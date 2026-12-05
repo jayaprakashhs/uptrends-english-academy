@@ -7,6 +7,10 @@ const migration = readFileSync(
   'utf8',
 );
 const documentation = readFileSync(new URL('../supabase/README.md', import.meta.url), 'utf8');
+const callbackNotesMigration = readFileSync(
+  new URL('../supabase/migrations/20261206000001_callback_request_internal_notes.sql', import.meta.url),
+  'utf8',
+);
 
 test('admin profile migration replaces every known broad bootstrap policy', () => {
   const legacyPolicies = [
@@ -47,4 +51,10 @@ test('admin profile grants leave row authorization to RLS', () => {
 test('database setup docs identify bootstrap snapshots as alternatives', () => {
   assert.match(documentation, /overlapping historical\s+bootstrap snapshots, not sequential setup steps/);
   assert.match(documentation, /apply `20261024_complete_schema_and_super_admin\.sql` once/);
+});
+
+test('callback notes migration preserves requests and grants only authenticated notes updates', () => {
+  assert.match(callbackNotesMigration, /BEGIN;[\s\S]*ALTER TABLE public\.callback_requests\s+ADD COLUMN IF NOT EXISTS internal_notes TEXT;[\s\S]*GRANT UPDATE \(internal_notes\)\s+ON TABLE public\.callback_requests\s+TO authenticated;[\s\S]*AFTER INSERT OR UPDATE OF status OR DELETE ON public\.callback_requests[\s\S]*COMMIT;/);
+  assert.doesNotMatch(callbackNotesMigration, /DELETE\s+FROM\s+public\.callback_requests/i);
+  assert.match(documentation, /callback_request_internal_notes\.sql/);
 });

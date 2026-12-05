@@ -782,11 +782,13 @@ test('demo class request deletion remains available to admin and super admin onl
   }
 });
 
-test('staff, admin, and super admin can list and update the same demo request', async () => {
+test('staff, admin, and super admin can list, update, and share demo request notes', async () => {
   const originalFetch = globalThis.fetch;
   const requestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   let currentRole: 'staff' | 'admin' | 'super_admin' = 'staff';
   let requestStatus = 'Pending';
+  let internalNotes: string | null = null;
+  let notesUpdateCount = 0;
   const requestRecord = {
     id: requestId,
     full_name: 'Demo Applicant',
@@ -803,6 +805,7 @@ test('staff, admin, and super admin can list and update the same demo request', 
     city: 'Davangere',
     additional_information: null,
     status: requestStatus,
+    internal_notes: internalNotes,
     created_at: '2026-10-31T10:00:00.000Z',
   };
 
@@ -821,11 +824,21 @@ test('staff, admin, and super admin can list and update the same demo request', 
     }
     if (url.pathname === '/rest/v1/demo_class_requests' && request.method === 'GET') {
       assert.equal(url.searchParams.get('order'), 'created_at.desc');
-      return Response.json([requestRecord]);
+      assert.match(url.searchParams.get('select') || '', /internal_notes/);
+      return Response.json([{ ...requestRecord, status: requestStatus, internal_notes: internalNotes }]);
     }
     if (url.pathname === '/rest/v1/demo_class_requests' && request.method === 'PATCH') {
-      requestStatus = (await request.json() as { status: string }).status;
-      return Response.json([{ ...requestRecord, status: requestStatus }]);
+      const update = await request.json() as { status?: string; internal_notes?: string | null };
+      if (typeof update.status === 'string') {
+        assert.deepEqual(Object.keys(update), ['status', 'updated_by_user_id']);
+        assert.match(url.searchParams.get('select') || '', /internal_notes/);
+        requestStatus = update.status;
+        return Response.json([{ ...requestRecord, status: requestStatus, internal_notes: internalNotes }]);
+      }
+      assert.deepEqual(Object.keys(update), ['internal_notes']);
+      internalNotes = update.internal_notes ?? null;
+      notesUpdateCount += 1;
+      return Response.json([{ id: requestId, internal_notes: internalNotes }]);
     }
     throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
   };
@@ -840,7 +853,9 @@ test('staff, admin, and super admin can list and update the same demo request', 
       const headers = { Authorization: 'Bearer test-admin-token' };
       const listResponse = await handleApiRequest(new Request('https://academy.example/api/admin/demo-class-requests', { headers }), env);
       assert.equal(listResponse.status, 200, role);
-      assert.equal((await listResponse.json() as Array<{ id: string }>)[0].id, requestId);
+      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null }>;
+      assert.equal(listedRequests[0].id, requestId);
+      assert.equal(listedRequests[0].internal_notes, internalNotes, `${role} can view notes saved by other roles`);
 
       const updateResponse = await handleApiRequest(new Request(`https://academy.example/api/admin/demo-class-requests/${requestId}`, {
         method: 'PUT',
@@ -848,9 +863,139 @@ test('staff, admin, and super admin can list and update the same demo request', 
         body: JSON.stringify({ status: 'Completed' }),
       }), env);
       assert.equal(updateResponse.status, 200, role);
-      assert.equal((await updateResponse.json() as { status: string }).status, 'Completed');
+      const updatedRequest = await updateResponse.json() as { status: string; internal_notes: string | null };
+      assert.equal(updatedRequest.status, 'Completed');
+      assert.equal(updatedRequest.internal_notes, internalNotes);
       assert.equal(requestStatus, 'Completed');
+
+      const note = `${role} call notes`;
+      const notesResponse = await handleApiRequest(new Request(`https://academy.example/api/admin/demo-class-requests/${requestId}/notes`, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ internal_notes: note }),
+      }), env);
+      assert.equal(notesResponse.status, 200, role);
+      assert.deepEqual(await notesResponse.json(), { id: requestId, internal_notes: note });
+      assert.equal(internalNotes, note);
+      assert.equal(requestStatus, 'Completed', 'saving notes does not change request status');
     }
+    assert.equal(notesUpdateCount, 3);
+
+    const oversizedNotesResponse = await handleApiRequest(new Request(`https://academy.example/api/admin/demo-class-requests/${requestId}/notes`, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer test-admin-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ internal_notes: 'x'.repeat(5001) }),
+    }), env);
+    assert.equal(oversizedNotesResponse.status, 400);
+    assert.equal(notesUpdateCount, 3, 'invalid notes are rejected before database update');
+
+    const unauthenticatedNotesResponse = await handleApiRequest(new Request(
+      `https://academy.example/api/admin/callbacks/${requestId}/notes`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ internal_notes: 'Unauthenticated edit' }),
+      },
+    ), env);
+    assert.equal(unauthenticatedNotesResponse.status, 401);
+    assert.equal(notesUpdateCount, 3, 'notes remain behind admin authentication');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('staff, admin, and super admin can list and update callback notes without changing status', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  let currentRole: 'staff' | 'admin' | 'super_admin' = 'staff';
+  let requestStatus = 'Pending';
+  let internalNotes: string | null = null;
+  let notesUpdateCount = 0;
+  const requestRecord = {
+    id: requestId,
+    full_name: 'Callback Applicant',
+    mobile: '9876543210',
+    email: 'callback@example.com',
+    program_name: 'Spoken English',
+    preferred_contact_time: 'Evening',
+    message: null,
+    consent: true,
+    status: requestStatus,
+    internal_notes: internalNotes,
+    created_at: '2026-10-31T10:00:00.000Z',
+    updated_at: '2026-10-31T10:00:00.000Z',
+  };
+
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.hostname !== 'project.example') throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+    if (url.pathname === '/rest/v1/admin_profiles') {
+      return Response.json([{
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        full_name: 'Test Admin',
+        role: currentRole,
+        is_active: true,
+      }]);
+    }
+    if (url.pathname === '/rest/v1/callback_requests' && request.method === 'GET') {
+      assert.match(url.searchParams.get('select') || '', /internal_notes/);
+      return Response.json([{ ...requestRecord, status: requestStatus, internal_notes: internalNotes }]);
+    }
+    if (url.pathname === '/rest/v1/callback_requests' && request.method === 'PATCH') {
+      const update = await request.json() as { status?: string; internal_notes?: string | null };
+      assert.deepEqual(Object.keys(update), ['internal_notes']);
+      internalNotes = update.internal_notes ?? null;
+      notesUpdateCount += 1;
+      return Response.json([{ id: requestId, internal_notes: internalNotes }]);
+    }
+    throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
+  };
+
+  try {
+    const env = {
+      SUPABASE_URL: 'https://project.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    };
+    for (const role of ['staff', 'admin', 'super_admin'] as const) {
+      currentRole = role;
+      const headers = { Authorization: 'Bearer test-admin-token' };
+      const listResponse = await handleApiRequest(
+        new Request('https://academy.example/api/admin/callbacks', { headers }),
+        env,
+      );
+      assert.equal(listResponse.status, 200, role);
+      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null }>;
+      assert.equal(listedRequests[0].id, requestId);
+      assert.equal(listedRequests[0].internal_notes, internalNotes, `${role} can view notes saved by other roles`);
+
+      const note = `${role} call notes`;
+      const notesResponse = await handleApiRequest(new Request(
+        `https://academy.example/api/admin/callbacks/${requestId}/notes`,
+        {
+          method: 'PUT',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ internal_notes: note }),
+        },
+      ), env);
+      assert.equal(notesResponse.status, 200, role);
+      assert.deepEqual(await notesResponse.json(), { id: requestId, internal_notes: note });
+      assert.equal(internalNotes, note);
+      assert.equal(requestStatus, 'Pending', 'saving notes does not change request status');
+    }
+    assert.equal(notesUpdateCount, 3);
+
+    const oversizedNotesResponse = await handleApiRequest(new Request(
+      `https://academy.example/api/admin/callbacks/${requestId}/notes`,
+      {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer test-admin-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ internal_notes: 'x'.repeat(5001) }),
+      },
+    ), env);
+    assert.equal(oversizedNotesResponse.status, 400);
+    assert.equal(notesUpdateCount, 3, 'invalid notes are rejected before database update');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1956,7 +2101,10 @@ test('public contact submissions normalize contacts without checking callback/de
     '/api/callback-request': 'callback_requests',
   } as const;
   for (const submission of publicContactSubmissions) {
-    const result = await submitPublicContact(submission.path, submission.body);
+    const body = submission.path === '/api/callback-request'
+      ? { ...submission.body, internal_notes: 'Must not be exposed publicly.' }
+      : submission.body;
+    const result = await submitPublicContact(submission.path, body);
     assert.equal(result.response.status, 202, submission.path);
     assert.deepEqual(await result.response.json(), contactAcknowledgement, submission.path);
     assert.equal(result.duplicateCheckPayloads.length, 0, submission.path);
@@ -1969,6 +2117,7 @@ test('public contact submissions normalize contacts without checking callback/de
       assert.equal(result.insertedRecords[0].body.full_name, 'Test Student');
       assert.equal(result.insertedRecords[0].body.preferred_contact_time, 'Morning');
       assert.equal(result.insertedRecords[0].body.program_name, 'General Inquiry');
+      assert.equal('internal_notes' in result.insertedRecords[0].body, false);
     }
     if (submission.path === '/api/apply') {
       assert.equal(result.insertedRecords[0].body.status, 'Pending');

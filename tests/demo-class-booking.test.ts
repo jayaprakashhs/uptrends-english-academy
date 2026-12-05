@@ -172,6 +172,15 @@ test('request email outbox migration is private and does not delete request reco
   assert.doesNotMatch(migration, /DELETE\s+FROM\s+public\.(applications|demo_class_requests|callback_requests)/i);
 });
 
+test('demo request notes migration adds a nullable field without modifying existing records', async () => {
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261206000000_demo_class_request_internal_notes.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /BEGIN;[\s\S]*ADD COLUMN IF NOT EXISTS internal_notes TEXT;[\s\S]*COMMIT;/);
+  assert.doesNotMatch(migration, /\b(?:UPDATE|DELETE|DROP)\b/i);
+});
+
 test('stores demo requests separately and sends independent applicant and academy emails', async () => {
   const previousFetch = globalThis.fetch;
   const databaseRequests: Array<{ url: string; method: string; body: unknown }> = [];

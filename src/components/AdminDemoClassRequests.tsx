@@ -37,6 +37,7 @@ interface DemoClassRequest {
   city: string;
   additional_information: string | null;
   status: DemoClassStatus;
+  internal_notes: string | null;
   created_at: string;
 }
 
@@ -71,6 +72,9 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
   const [requests, setRequests] = useState<DemoClassRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingNotesId, setSavingNotesId] = useState<string | null>(null);
+  const [editingNotesId, setEditingNotesId] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<DemoClassRequest | null>(null);
   const [search, setSearch] = useState('');
@@ -132,6 +136,45 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
     }
   };
 
+  const startNotesEdit = (request: DemoClassRequest) => {
+    setEditingNotesId(request.id);
+    setNotesDraft(request.internal_notes || '');
+    setError(null);
+    setSuccess(null);
+  };
+
+  const cancelNotesEdit = () => {
+    setEditingNotesId(null);
+    setNotesDraft('');
+  };
+
+  const saveNotes = async (request: DemoClassRequest) => {
+    setSavingNotesId(request.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const response = await fetch(`/api/admin/demo-class-requests/${encodeURIComponent(request.id)}/notes`, {
+        method: 'PUT',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ internal_notes: notesDraft }),
+      });
+      if (response.status === 401) onSessionExpired();
+      const result = await response.json() as { id?: string; internal_notes?: string | null; error?: string };
+      if (!response.ok || result.id !== request.id || (typeof result.internal_notes !== 'string' && result.internal_notes !== null)) {
+        throw new Error(result.error || 'Unable to save internal notes.');
+      }
+      setRequests((current) => current.map((item) => item.id === request.id
+        ? { ...item, internal_notes: result.internal_notes ?? null }
+        : item));
+      cancelNotesEdit();
+      setSuccess('Internal notes saved successfully.');
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save internal notes.');
+    } finally {
+      setSavingNotesId(null);
+    }
+  };
+
   const deleteRequest = async () => {
     if (!requestToDelete || !canDelete || deletingId) return;
     const request = requestToDelete;
@@ -190,6 +233,58 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
     { label: 'Approved Requests', value: counts.approved, note: 'Currently marked Scheduled', Icon: BadgeCheck, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800', iconTone: 'bg-emerald-100 text-emerald-700' },
     { label: 'Completed Requests', value: counts.completed, note: 'Demo classes completed', Icon: CheckCircle2, tone: 'border-violet-100 bg-violet-50 text-violet-800', iconTone: 'bg-violet-100 text-violet-700' },
   ];
+
+  const renderNotes = (request: DemoClassRequest, showLabel = false) => (
+    <div className="min-w-0 space-y-2">
+      {showLabel && <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Notes</p>}
+      {editingNotesId === request.id ? (
+        <div className="space-y-2">
+          <textarea
+            aria-label={`Internal notes for ${request.full_name}`}
+            value={notesDraft}
+            onChange={(event) => setNotesDraft(event.currentTarget.value)}
+            disabled={savingNotesId === request.id || deletingId === request.id}
+            maxLength={5000}
+            rows={3}
+            className="min-h-20 w-full resize-y rounded-lg border border-slate-300 px-2.5 py-2 text-xs leading-relaxed text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+            placeholder="Record the call outcome or next follow-up..."
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void saveNotes(request)}
+              disabled={savingNotesId === request.id || deletingId === request.id}
+              className="min-h-9 rounded-lg bg-orange-600 px-3 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60"
+            >
+              {savingNotesId === request.id ? 'Saving…' : 'Save notes'}
+            </button>
+            <button
+              type="button"
+              onClick={cancelNotesEdit}
+              disabled={savingNotesId === request.id}
+              className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">
+            {request.internal_notes?.trim() || 'No notes yet.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => startNotesEdit(request)}
+            disabled={savingNotesId !== null || deletingId === request.id}
+            className="min-h-8 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+          >
+            {request.internal_notes?.trim() ? 'Edit notes' : 'Add note'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section className="space-y-4 rounded-3xl bg-[#FFF9F2] p-1 sm:space-y-6 sm:p-2">
@@ -290,7 +385,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
         <>
           <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:block">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] border-collapse text-left">
+              <table className="w-full min-w-[1100px] border-collapse text-left">
                 <thead className="bg-[#F4F7FB] text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th scope="col" className="px-5 py-3.5">Student</th>
@@ -298,6 +393,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <th scope="col" className="px-4 py-3.5">Qualification</th>
                     <th scope="col" className="px-4 py-3.5">Submitted</th>
                     <th scope="col" className="px-4 py-3.5">Status</th>
+                    <th scope="col" className="w-72 px-4 py-3.5">Notes</th>
                     <th scope="col" className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -337,7 +433,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                           <PremiumDropdown
                             id={`demo-status-${request.id}`}
                             value={request.status}
-                            disabled={savingId === request.id || deletingId === request.id}
+                            disabled={savingId === request.id || savingNotesId === request.id || deletingId === request.id}
                             onChange={(value) => void changeStatus(request, value as DemoClassStatus)}
                             className={`block min-h-10 w-full rounded-lg border px-2.5 text-xs font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-orange-500 disabled:opacity-60 ${statusStyles[request.status]}`}
                             aria-label={`Status for ${request.full_name}`}
@@ -345,13 +441,16 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                           />
                         </div>
                       </td>
+                      <td className="w-72 max-w-72 px-4 py-4">
+                        {renderNotes(request)}
+                      </td>
                       <td className="px-4 py-4">
                         <div className="flex justify-end gap-2">
                           {canDelete && (
                             <button
                               type="button"
                               onClick={() => setRequestToDelete(request)}
-                              disabled={savingId === request.id || deletingId !== null}
+                              disabled={savingId === request.id || savingNotesId === request.id || deletingId !== null}
                               aria-label={`Delete request from ${request.full_name}`}
                               className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-600 disabled:opacity-50"
                             >
@@ -381,12 +480,15 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <PremiumDropdown
                       aria-label={`Status for ${request.full_name}`}
                       value={request.status}
-                      disabled={savingId === request.id || deletingId === request.id}
+                      disabled={savingId === request.id || savingNotesId === request.id || deletingId === request.id}
                       onChange={(value) => void changeStatus(request, value as DemoClassStatus)}
                       className={`min-h-9 w-full rounded-lg border px-2 text-xs font-bold normal-case tracking-normal outline-none focus-visible:ring-2 focus-visible:ring-orange-500 disabled:opacity-60 ${statusStyles[request.status]}`}
                       options={demoStatuses.map((status) => ({ value: status, label: status }))}
                     />
                   </div>
+                </div>
+                <div className="border-b border-slate-100 pb-3">
+                  {renderNotes(request, true)}
                 </div>
                 <div className="grid gap-3 text-xs sm:grid-cols-2">
                   <div className="flex min-w-0 items-center gap-2 break-all">
@@ -421,7 +523,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <button
                       type="button"
                       onClick={() => setRequestToDelete(request)}
-                      disabled={savingId === request.id || deletingId !== null}
+                      disabled={savingId === request.id || savingNotesId === request.id || deletingId !== null}
                       className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />Delete

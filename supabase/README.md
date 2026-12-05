@@ -71,9 +71,30 @@ are stored under the private `demo-class-requests/` prefix in the
 `APPLICATION_MEDIA` R2 bucket; they are not stored in admission application
 records or made public.
 
+After that table migration, apply
+`supabase/migrations/20261206000000_demo_class_request_internal_notes.sql`.
+It adds a nullable `internal_notes` text column without changing existing
+requests. Staff, Admin, and Super Admin can view and update notes through the
+authenticated admin API; the endpoint updates only the notes field. Existing
+RLS and grants keep direct browser-role access revoked, and notes are not
+included in public demo-request responses or applicant email notifications.
+
 The existing `APPLICATION_NOTIFICATION_EMAIL`, `RESEND_API_KEY`, and
 `RESEND_FROM_EMAIL` settings are used for demo-request email notifications. No
 new environment variables are required.
+
+## Callback Request Internal Notes
+
+After applying `supabase/migrations/20261031000000_callback_request_access_and_status.sql`,
+apply `supabase/migrations/20261206000001_callback_request_internal_notes.sql`.
+It adds a nullable `internal_notes` column without changing existing callback
+requests and grants authenticated users the column-level update privilege.
+Existing RLS policies limit row access to academy staff and administrators;
+the admin API also verifies active Staff, Admin, and Super Admin profiles.
+Notes are returned only by the authenticated admin callback endpoint and are
+not part of public callback submission or applicant-facing notifications.
+The callback badge broadcast remains limited to inserts, deletes, and status
+changes, so saving notes does not emit a notification or trigger email delivery.
 
 ## 2.2. Contact Validation and Request Uniqueness
 

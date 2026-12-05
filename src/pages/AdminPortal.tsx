@@ -282,6 +282,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [callbacks, setCallbacks] = useState<CallbackRequest[]>([]);
   const [callbacksLoading, setCallbacksLoading] = useState(false);
   const [callbacksError, setCallbacksError] = useState<string | null>(null);
+  const [savingCallbackNotesId, setSavingCallbackNotesId] = useState<string | null>(null);
+  const [editingCallbackNotesId, setEditingCallbackNotesId] = useState<string | null>(null);
+  const [callbackNotesDraft, setCallbackNotesDraft] = useState('');
   const [programs, setPrograms] = useState<Program[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
@@ -1493,6 +1496,48 @@ const saveOfficialHeaderPhoto = async () => {
     }
   };
 
+  const startCallbackNotesEdit = (callback: CallbackRequest) => {
+    setEditingCallbackNotesId(callback.id);
+    setCallbackNotesDraft(callback.internal_notes || '');
+    setActionMessage(null);
+  };
+
+  const cancelCallbackNotesEdit = () => {
+    setEditingCallbackNotesId(null);
+    setCallbackNotesDraft('');
+  };
+
+  const saveCallbackNotes = async (callback: CallbackRequest) => {
+    setSavingCallbackNotesId(callback.id);
+    setActionMessage(null);
+    try {
+      const result = await requestJson(`/api/admin/callbacks/${encodeURIComponent(callback.id)}/notes`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ internal_notes: callbackNotesDraft }),
+      }) as { id?: string; internal_notes?: string | null };
+      if (result.id !== callback.id || (typeof result.internal_notes !== 'string' && result.internal_notes !== null)) {
+        throw new Error('The saved callback notes response was invalid.');
+      }
+      const savedNotes = result.internal_notes ?? null;
+      setCallbacks((items) => items.map((item) => item.id === callback.id
+        ? { ...item, internal_notes: savedNotes }
+        : item));
+      setSelectedCallback((selected) => selected?.id === callback.id
+        ? { ...selected, internal_notes: savedNotes }
+        : selected);
+      cancelCallbackNotesEdit();
+      setActionMessage({ type: 'success', text: 'Internal notes saved successfully.' });
+    } catch (error) {
+      setActionMessage({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'Unable to save callback request notes.',
+      });
+    } finally {
+      setSavingCallbackNotesId(null);
+    }
+  };
+
   const handleDeleteCallback = async (callback: CallbackRequest) => {
     if (!confirm('Are you sure you want to delete this callback request? This action cannot be undone.')) return;
     setLoading(true);
@@ -2094,6 +2139,57 @@ const res = await fetchAdmin(url, {
     return matchesSearch && (callbackFilterStatus === 'All' || callback.status === callbackFilterStatus);
   });
 
+  const renderCallbackNotes = (callback: CallbackRequest, showLabel = false) => (
+    <div className="min-w-0 space-y-2">
+      {showLabel && <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Notes</p>}
+      {editingCallbackNotesId === callback.id ? (
+        <div className="space-y-2">
+          <textarea
+            aria-label={`Internal notes for ${callback.full_name}`}
+            value={callbackNotesDraft}
+            onChange={(event) => setCallbackNotesDraft(event.currentTarget.value)}
+            maxLength={5000}
+            rows={3}
+            className="min-h-20 w-full resize-y rounded-lg border border-slate-300 px-2.5 py-2 text-xs leading-relaxed text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+            placeholder="Record the call outcome or next follow-up..."
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void saveCallbackNotes(callback)}
+              disabled={savingCallbackNotesId === callback.id}
+              className="min-h-9 rounded-lg bg-orange-600 px-3 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60"
+            >
+              {savingCallbackNotesId === callback.id ? 'Saving…' : 'Save notes'}
+            </button>
+            <button
+              type="button"
+              onClick={cancelCallbackNotesEdit}
+              disabled={savingCallbackNotesId === callback.id}
+              className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">
+            {callback.internal_notes?.trim() || 'No notes yet.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => startCallbackNotesEdit(callback)}
+            disabled={savingCallbackNotesId !== null}
+            className="min-h-8 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+          >
+            {callback.internal_notes?.trim() ? 'Edit notes' : 'Add note'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const applicationTrend = Array.from({ length: 6 }, (_, index) => {
     const month = new Date();
     month.setDate(1);
@@ -2352,13 +2448,13 @@ const res = await fetchAdmin(url, {
             width: 7.25rem;
           }
           .admin-responsive-shell main .demo-class-request-card > div:nth-child(2),
-          .admin-responsive-shell main .callback-request-card > div:nth-child(2) {
+          .admin-responsive-shell main .callback-request-card > div:nth-child(3) {
             gap: .5rem;
             font-size: 11px;
             line-height: 1.35;
           }
           .admin-responsive-shell main .demo-class-request-card > div:nth-child(2) > *,
-          .admin-responsive-shell main .callback-request-card > div:nth-child(2) > * {
+          .admin-responsive-shell main .callback-request-card > div:nth-child(3) > * {
             min-width: 0;
             overflow-wrap: anywhere;
           }
@@ -2392,7 +2488,7 @@ const res = await fetchAdmin(url, {
           .admin-responsive-shell main .callback-request-card > div:first-child > label {
             width: 6.5rem;
           }
-          .admin-responsive-shell main .callback-request-card > div:nth-child(2) {
+          .admin-responsive-shell main .callback-request-card > div:nth-child(3) {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: .375rem .5rem;
             font-size: 10px;
@@ -3127,7 +3223,7 @@ const res = await fetchAdmin(url, {
                 <>
                   <section className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:block">
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[1050px] text-left text-xs">
+                      <table className="w-full min-w-[1320px] text-left text-xs">
                         <thead className="bg-[#F2F5FB] text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                           <tr>
                             <th scope="col" className="px-5 py-4">Name</th>
@@ -3137,6 +3233,7 @@ const res = await fetchAdmin(url, {
                             <th scope="col" className="px-4 py-4">Message</th>
                             <th scope="col" className="px-4 py-4">Received</th>
                             <th scope="col" className="px-4 py-4">Status</th>
+                            <th scope="col" className="w-72 px-4 py-4">Notes</th>
                             <th scope="col" className="px-5 py-4 text-right">Actions</th>
                           </tr>
                         </thead>
@@ -3182,6 +3279,7 @@ const res = await fetchAdmin(url, {
                                   options={(['Pending', 'Contacted', 'Completed'] as const).map((status) => ({ value: status, label: status }))}
                                 />
                               </td>
+                              <td className="px-4 py-4">{renderCallbackNotes(callback)}</td>
                               <td className="px-5 py-4">
                                 <div className="flex justify-end gap-2">
                                   <button type="button" disabled={loading} onClick={() => setSelectedCallback(callback)} className="min-h-9 rounded-lg border border-slate-200 bg-white px-3 font-bold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-60">View</button>
@@ -3226,6 +3324,7 @@ const res = await fetchAdmin(url, {
                             />
                           </label>
                         </div>
+                        {renderCallbackNotes(callback, true)}
                         <div className="grid gap-3 text-xs sm:grid-cols-2">
                           <div className="flex min-w-0 items-center gap-2 break-all">
                             <a href={`tel:${callback.mobile.replace(/[^\d+]/g, '')}`} aria-label={`Call ${callback.mobile}`} title="Call" className="shrink-0 text-emerald-700 hover:text-emerald-800">

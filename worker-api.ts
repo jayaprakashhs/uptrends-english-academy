@@ -1425,9 +1425,9 @@ const READ_COLUMNS = {
   media: 'id,media_type,title,caption,r2_object_key,media_url,youtube_url,youtube_video_id,cover_image_url,alt_text,audience_tag,is_published,display_order,created_at,updated_at',
   faqs: 'id,question,answer,is_published,display_order,created_at,updated_at',
   applications: 'id,application_reference,student_id,student_name,mobile,email,qualification,qualification_category,parent_phone,parent_email,school_name,college_name,occupation,place,city,program_id,program_name,date_of_birth,address,photo_object_key,photo_data_url,message,status,approved_by_name,approved_at,joining_information,created_at',
-  demoClassRequests: 'id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,created_at',
+  demoClassRequests: 'id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at',
   notifications: 'id,application_id,notification_type,recipient_email,status,provider_message_id,error_message,pdf_attached,sent_at,created_at,updated_at,official_document_issuance_id',
-  callbacks: 'id,full_name,mobile,email,program_name,preferred_contact_time,message,consent,status,created_at,updated_at',
+  callbacks: 'id,full_name,mobile,email,program_name,preferred_contact_time,message,consent,status,internal_notes,created_at,updated_at',
   profiles: 'id,email,full_name,role,is_active,created_at,updated_at',
 } as const;
 
@@ -3258,6 +3258,8 @@ const updateRequestStatus = async (
 };
 
 const DEMO_CLASS_STATUSES = ['Pending', 'Contacted', 'Scheduled', 'Completed', 'Cancelled'] as const;
+const MAX_DEMO_CLASS_INTERNAL_NOTES_LENGTH = 5000;
+const MAX_CALLBACK_INTERNAL_NOTES_LENGTH = 5000;
 
 const updateDemoClassRequestStatus = async (
   request: Request,
@@ -3276,10 +3278,66 @@ const updateDemoClassRequestStatus = async (
     .from('demo_class_requests')
     .update({ status: body.status, updated_by_user_id: auth.profile.id })
     .eq('id', id)
-    .select('id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,created_at')
+    .select('id,full_name,mobile,email,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at')
     .maybeSingle();
   if (error) return errorResponse(`Unable to update demo request status: ${error.message}`, 500);
   return data ? json(data) : errorResponse('Demo class request not found.', 404);
+};
+
+const updateDemoClassRequestNotes = async (
+  request: Request,
+  env: Env,
+  id: string,
+): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'staff');
+  if (isResponse(auth)) return auth;
+  const body = await parseJson(request);
+  if (isResponse(body)) return body;
+
+  if (typeof body.internal_notes !== 'string') {
+    return errorResponse('internal_notes must be a string.', 400);
+  }
+  if (body.internal_notes.length > MAX_DEMO_CLASS_INTERNAL_NOTES_LENGTH) {
+    return errorResponse(`internal_notes must be ${MAX_DEMO_CLASS_INTERNAL_NOTES_LENGTH} characters or fewer.`, 400);
+  }
+
+  const internalNotes = body.internal_notes.trim() ? body.internal_notes : null;
+  const { data, error } = await auth.supabase
+    .from('demo_class_requests')
+    .update({ internal_notes: internalNotes })
+    .eq('id', id)
+    .select('id,internal_notes')
+    .maybeSingle();
+  if (error) return errorResponse(`Unable to save demo request notes: ${error.message}`, 500);
+  return data ? json(data) : errorResponse('Demo class request not found.', 404);
+};
+
+const updateCallbackRequestNotes = async (
+  request: Request,
+  env: Env,
+  id: string,
+): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'staff');
+  if (isResponse(auth)) return auth;
+  const body = await parseJson(request);
+  if (isResponse(body)) return body;
+
+  if (typeof body.internal_notes !== 'string') {
+    return errorResponse('internal_notes must be a string.', 400);
+  }
+  if (body.internal_notes.length > MAX_CALLBACK_INTERNAL_NOTES_LENGTH) {
+    return errorResponse(`internal_notes must be ${MAX_CALLBACK_INTERNAL_NOTES_LENGTH} characters or fewer.`, 400);
+  }
+
+  const internalNotes = body.internal_notes.trim() ? body.internal_notes : null;
+  const { data, error } = await auth.supabase
+    .from('callback_requests')
+    .update({ internal_notes: internalNotes })
+    .eq('id', id)
+    .select('id,internal_notes')
+    .maybeSingle();
+  if (error) return errorResponse(`Unable to save callback request notes: ${error.message}`, 500);
+  return data ? json(data) : errorResponse('Callback request not found.', 404);
 };
 
 const getDemoClassRequestPhoto = async (
@@ -4363,6 +4421,28 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       if (!validId(requestId)) return errorResponse('Demo class request ID must be a valid UUID.', 400);
       if (method === 'GET') return getDemoClassRequestPhoto(request, env, requestId);
       return methodNotAllowed(['GET']);
+    }
+
+    const demoNotesRoute = pathname.match(/^\/api\/admin\/demo-class-requests\/([^/]+)\/notes$/);
+    if (demoNotesRoute) {
+      let requestId: string;
+      try { requestId = decodeURIComponent(demoNotesRoute[1]); } catch {
+        return errorResponse('Invalid demo class request ID.', 400);
+      }
+      if (!validId(requestId)) return errorResponse('Demo class request ID must be a valid UUID.', 400);
+      if (method === 'PUT') return updateDemoClassRequestNotes(request, env, requestId);
+      return methodNotAllowed(['PUT']);
+    }
+
+    const callbackNotesRoute = pathname.match(/^\/api\/admin\/callbacks\/([^/]+)\/notes$/);
+    if (callbackNotesRoute) {
+      let requestId: string;
+      try { requestId = decodeURIComponent(callbackNotesRoute[1]); } catch {
+        return errorResponse('Invalid callback request ID.', 400);
+      }
+      if (!validId(requestId)) return errorResponse('Callback request ID must be a valid UUID.', 400);
+      if (method === 'PUT') return updateCallbackRequestNotes(request, env, requestId);
+      return methodNotAllowed(['PUT']);
     }
 
     const applicationJoiningInformationRoute = pathname.match(
