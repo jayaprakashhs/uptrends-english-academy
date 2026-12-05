@@ -307,8 +307,46 @@ test('stores demo requests separately and sends independent applicant and academ
     assert.match(emailMessages[0].html, /Test Applicant/);
     assert.match(emailMessages[0].html, /General English/);
     assert.match(emailMessages[1].html, /New Free Demo Class Request/);
+    assert.match(emailMessages[1].html, /Full Name/);
+    assert.match(emailMessages[1].html, /Test Applicant/);
+    assert.match(emailMessages[1].html, /Mobile/);
     assert.match(emailMessages[1].html, /applicant@example\.com/);
+    assert.match(emailMessages[1].html, /Program of Interest/);
+    assert.match(emailMessages[1].html, /Qualification Category[\s\S]*?Student/);
+    assert.match(emailMessages[1].html, /Parent Name[\s\S]*?Parent Name/);
+    assert.match(emailMessages[1].html, /School or College Name/);
+    assert.match(emailMessages[1].html, /Educational Qualification[\s\S]*?B\.Com/);
+    assert.match(emailMessages[1].html, /Date of Birth[\s\S]*?2000-01-01/);
+    assert.match(emailMessages[1].html, /Address[\s\S]*?1 Test Street/);
+    assert.match(emailMessages[1].html, /City[\s\S]*?Davangere/);
+    assert.match(emailMessages[1].html, /Additional Information/);
+    assert.match(emailMessages[1].html, /Not provided/);
     assert.equal(databaseRequests.some(({ url }) => /\/(?:applications|application_notifications)\b/.test(url)), false);
+
+    const workingResponse = await handleApiRequest(new Request('https://academy.example/api/demo-class-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...requestBase,
+        qualification_category: 'Working',
+        parent_name: '',
+        school_or_college_name: '',
+        profession: 'Teacher',
+        additional_information: 'Evening classes preferred',
+      }),
+    }), {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+      RESEND_API_KEY: 'test-resend-key',
+      APPLICATION_NOTIFICATION_EMAIL: 'academy@example.com',
+      CLOUDFLARE_R2_PUBLIC_URL: 'https://assets.example',
+    });
+    assert.equal(workingResponse.status, 202);
+    assert.equal(emailMessages.length, 4);
+    assert.match(emailMessages[3].html, /Profession[\s\S]*?Teacher/);
+    assert.match(emailMessages[3].html, /Additional Information[\s\S]*?Evening classes preferred/);
+    assert.match(emailMessages[3].html, /Parent Name[\s\S]*?Not provided/);
+    assert.equal(databaseRequests.filter(({ url }) => url.includes('/rest/v1/site_branding?')).length, 4);
   } finally {
     globalThis.fetch = previousFetch;
   }

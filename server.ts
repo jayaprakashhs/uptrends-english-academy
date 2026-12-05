@@ -15,7 +15,7 @@ import {
   normalizeContactEmail,
   normalizeIndianMobileNumber,
 } from './contact-validation';
-import { renderBrandedEmail, type EmailBranding } from './email-template';
+import { renderBrandedEmail, submittedFormDetails, type EmailBranding } from './email-template';
 import {
   applyEmailTemplate,
   DEFAULT_EMAIL_SETTINGS,
@@ -1511,15 +1511,18 @@ app.post('/api/callback-request', async (req, res) => {
     if (!normalizedMobile || (normalizedEmail && !isValidContactEmail(normalizedEmail))) {
       return res.status(400).json({ error: 'Enter a valid email address and Indian mobile number.' });
     }
-    const newRecord = {
-      id: crypto.randomUUID(),
+    const requestData = {
       full_name,
       mobile: normalizedMobile,
       email: normalizedEmail,
       program_name: program_name || 'General Inquiry',
       preferred_contact_time,
       message: message || null,
-      consent: consent !== false,
+      consent: true,
+    };
+    const newRecord = {
+      id: crypto.randomUUID(),
+      ...requestData,
       status: 'New',
       created_at: new Date().toISOString(),
     };
@@ -1608,14 +1611,7 @@ app.post('/api/callback-request', async (req, res) => {
       paragraphs: ['A new callback request has been received.'],
       status: 'Pending',
       actionMessage: `Please contact the applicant during their preferred ${String(preferred_contact_time).toLowerCase()} time window.`,
-      details: [
-        { label: 'Applicant', value: String(full_name) },
-        { label: 'Mobile', value: String(normalizedMobile) },
-        { label: 'Email', value: normalizedEmail || 'Not provided' },
-        { label: 'Program', value: String(program_name || 'General Inquiry') },
-        { label: 'Preferred Time', value: String(preferred_contact_time) },
-        { label: 'Message', value: String(message || 'None') },
-      ],
+      details: submittedFormDetails(requestData),
     });
     const renderedEmail = renderBrandedEmail(callbackContent, emailBranding);
     await sendEmailViaResend({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderBrandedEmail } from '../email-template';
+import { renderBrandedEmail, submittedFormDetails } from '../email-template';
 
 test('renders the reference header, fixed navy and orange palette, and dynamic notification content', () => {
   const email = renderBrandedEmail(
@@ -115,6 +115,27 @@ test('escapes dynamic email content and emits a plain-text alternative', () => {
   assert.match(email.html, /A &lt;Student&gt; &amp; &quot;Friend&quot;/);
   assert.match(email.html, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.match(email.text, /Name: <img src=x onerror=alert\(1\)>/);
+});
+
+test('builds notification details from submitted fields with readable labels and empty-value handling', () => {
+  const details = submittedFormDetails({
+    full_name: 'Taylor Student',
+    program_name: 'Spoken English',
+    qualification_category: 'Student',
+    parent_name: 'Parent Name',
+    additional_information: null,
+    consent: true,
+    future_form_field: 'Included without a separate email field list',
+  });
+  const email = renderBrandedEmail({ title: 'New Request', details });
+
+  assert.match(email.text, /Full Name: Taylor Student/);
+  assert.match(email.text, /Program of Interest: Spoken English/);
+  assert.match(email.text, /Qualification Category: Student/);
+  assert.match(email.text, /Parent Name: Parent Name/);
+  assert.match(email.text, /Additional Information: Not provided/);
+  assert.match(email.text, /Consent: Yes/);
+  assert.match(email.text, /Future Form Field: Included without a separate email field list/);
 });
 
 test('does not expose credentials or signed query strings in logo URLs', () => {

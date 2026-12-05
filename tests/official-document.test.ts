@@ -1351,6 +1351,18 @@ test('approved students can receive repeated current Official PDF resends with a
     }),
     env,
   );
+  const resendWithHeaderId = (sendRequestId: string) => handleApiRequest(
+    new Request(`https://academy.example/api/admin/applications/${applicationId}/resend-official-pdf`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer test-admin-token',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': sendRequestId,
+      },
+      body: JSON.stringify({}),
+    }),
+    env,
+  );
   const handleRestRequest = async (request: Request, url: URL): Promise<Response> => {
     if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
       emailAttempts += 1;
@@ -1427,6 +1439,18 @@ test('approved students can receive repeated current Official PDF resends with a
     const replayId = nextRequestId();
     assert.equal((await resendWithId(replayId)).status, 200);
     assert.equal((await resendWithId(replayId)).status, 200);
+    const headerRequestId = nextRequestId();
+    assert.equal((await resendWithHeaderId(headerRequestId)).status, 200);
+    const mismatchedRequest = new Request(`https://academy.example/api/admin/applications/${applicationId}/resend-official-pdf`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer test-admin-token',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': nextRequestId(),
+      },
+      body: JSON.stringify({ send_request_id: nextRequestId() }),
+    });
+    assert.equal((await handleApiRequest(mismatchedRequest, env)).status, 400);
     for (let index = 0; index < 10; index += 1) {
       assert.equal((await resend()).status, 200);
     }
@@ -1442,16 +1466,16 @@ test('approved students can receive repeated current Official PDF resends with a
     });
   }
 
-  assert.equal(emailAttempts, 117);
-  assert.equal(emailPayloads.length, 117);
-  assert.equal(new Set(providerIdempotencyKeys).size, 117);
+  assert.equal(emailAttempts, 118);
+  assert.equal(emailPayloads.length, 118);
+  assert.equal(new Set(providerIdempotencyKeys).size, 118);
   assert.equal(applicationUpdates, 0);
   assert.equal(application.status, 'Accepted');
-  assert.equal(auditWrites.filter((write) => write.method === 'POST').length, 117);
-  assert.equal(auditWrites.filter((write) => write.method === 'PATCH').length, 117);
+  assert.equal(auditWrites.filter((write) => write.method === 'POST').length, 118);
+  assert.equal(auditWrites.filter((write) => write.method === 'PATCH').length, 118);
   assert.deepEqual(
     [...attempts.values()].map((attempt) => attempt.result),
-    ['success', 'success', 'failure', ...Array(114).fill('success')],
+    ['success', 'success', 'failure', ...Array(115).fill('success')],
   );
   for (const audit of auditWrites.filter((write) => write.method === 'POST')) {
     assert.equal(audit.body.application_id, applicationId);
@@ -1484,7 +1508,8 @@ test('local Express routing and the Admin Portal expose the protected resend act
   assert.match(serverSource, /\/api\/admin\/applications\/:id\/resend-official-pdf/);
   assert.match(workerSource, /resend-official-pdf\$/);
   assert.match(adminSource, /selectedApp\.status === 'Accepted'[\s\S]{0,1200}Send Official PDF Again/);
-  assert.match(adminSource, /send_request_id: crypto\.randomUUID\(\)/);
+  assert.match(adminSource, /'Idempotency-Key': sendRequestId/);
+  assert.match(adminSource, /send_request_id: sendRequestId/);
   assert.match(adminSource, /throw new Error\(data\?\.error \|\| 'The email provider did not confirm delivery\.'/);
   assert.match(adminSource, /data\?\.email_status !== 'Sent with official PDF attachment'/);
 });

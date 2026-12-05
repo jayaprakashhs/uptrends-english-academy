@@ -48,6 +48,40 @@ export interface RenderedEmail {
   text: string;
 }
 
+const formFieldLabel = (key: string): string => {
+  const labelOverrides: Record<string, string> = {
+    email: 'Email Address',
+    mobile: 'Mobile Number',
+    program_name: 'Program of Interest',
+  };
+  if (labelOverrides[key]) return labelOverrides[key];
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .map((word, index) => {
+      const normalized = word.toLowerCase();
+      return index > 0 && ['and', 'of', 'or'].includes(normalized)
+        ? normalized
+        : normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    })
+    .join(' ');
+};
+
+const formFieldValue = (value: unknown): string => {
+  if (value === null || value === undefined || value === '') return 'Not provided';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value)) return value.map(formFieldValue).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value) || 'Not provided';
+  return String(value);
+};
+
+export const submittedFormDetails = <T extends object>(formData: T): EmailDetail[] =>
+  Object.entries(formData).map(([key, value]) => ({
+    label: formFieldLabel(key),
+    value: formFieldValue(value),
+  }));
+
 const DEFAULT_ACADEMY_NAME = "Uptrend's English Academy";
 const DEFAULT_LOGO_URL =
   "https://gpnfznwqwaokfzmozpxo.supabase.co/storage/v1/object/public/Uptrend's%20English%20Academy-photos/main_logo/UEA_main_02.png";

@@ -24,6 +24,7 @@ import {
 import {
   renderBrandedEmail,
   resolvePublicEmailImageUrl,
+  submittedFormDetails,
   type EmailBranding,
   type EmailContent,
 } from './email-template';
@@ -450,6 +451,18 @@ const requiredString = (value: unknown, field: string, maxLength = 2000): string
   const result = value.trim();
   if (result.length > maxLength) return errorResponse(`${field} must be ${maxLength} characters or fewer.`, 400);
   return result;
+};
+
+const officialEmailSendRequestId = (request: Request, body: Record<string, unknown>): string | Response => {
+  const bodyRequestId = body.send_request_id;
+  const headerRequestId = request.headers.get('Idempotency-Key');
+  if (bodyRequestId !== undefined && headerRequestId && bodyRequestId !== headerRequestId) {
+    return errorResponse('Send request ID must match the Idempotency-Key header.', 400);
+  }
+  const requestId = requiredString(bodyRequestId ?? headerRequestId, 'Send request ID', 64);
+  if (isResponse(requestId)) return requestId;
+  if (!validId(requestId)) return errorResponse('Send request ID must be a valid UUID.', 400);
+  return requestId;
 };
 
 const optionalString = (value: unknown, field: string, maxLength = 5000): string | null | Response => {
@@ -2347,7 +2360,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
     return errorResponse('Unable to save the demo class request. Please try again.', 500);
   }
 
-  const { full_name, email, mobile, program_name, qualification_category, educational_qualification, city } = requestRecord;
+  const { full_name, email, program_name, educational_qualification } = requestRecord;
   const requestDate = new Intl.DateTimeFormat('en-IN', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -2384,13 +2397,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
         status: 'Pending',
         actionMessage: 'Please follow up with the applicant to arrange the free demo class.',
         details: [
-          { label: 'Student', value: full_name },
-          { label: 'Mobile', value: mobile },
-          { label: 'Email', value: email },
-          { label: 'Program', value: program_name },
-          { label: 'Category', value: qualification_category },
-          { label: 'Qualification / Course', value: educational_qualification },
-          { label: 'City', value: city },
+          ...submittedFormDetails(requestRecord),
           { label: 'Request Date', value: requestDate },
         ],
       },
@@ -2425,7 +2432,7 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
   if (email && !isValidContactEmail(email)) return errorResponse('Please provide a valid email address.', 400);
   const normalizedEmail = email ? normalizeContactEmail(email) : null;
 
-  const record = {
+  const requestData = {
     full_name: fullName,
     mobile: normalizedMobile,
     email: normalizedEmail,
@@ -2433,6 +2440,9 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
     preferred_contact_time: preferredTime,
     message,
     consent: true,
+  };
+  const record = {
+    ...requestData,
     status: 'Pending',
   };
   const { data: saved, error } = await supabase
@@ -2455,14 +2465,7 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
       paragraphs: ['A new callback request has been received.'],
       status: 'Pending',
       actionMessage: `Please contact the applicant during their preferred ${preferredTime.toLowerCase()} time window.`,
-      details: [
-        { label: 'Applicant', value: fullName },
-        { label: 'Mobile', value: normalizedMobile },
-        { label: 'Email', value: normalizedEmail || 'Not provided' },
-        { label: 'Program', value: programName || 'General Inquiry' },
-        { label: 'Preferred Time', value: preferredTime },
-        { label: 'Message', value: message || 'None' },
-      ],
+      details: submittedFormDetails(requestData),
     },
   }]);
   return contactAcknowledgement();
@@ -2654,9 +2657,8 @@ const approveApplication = async (request: Request, env: Env): Promise<Response>
   const applicationId = requiredString(body.application_id, 'Application ID', 64);
   if (isResponse(applicationId)) return applicationId;
   if (!validId(applicationId)) return errorResponse('Application ID must be a valid UUID.', 400);
-  const requestId = requiredString(body.send_request_id, 'Send request ID', 64);
+  const requestId = officialEmailSendRequestId(request, body);
   if (isResponse(requestId)) return requestId;
-  if (!validId(requestId)) return errorResponse('Send request ID must be a valid UUID.', 400);
 
   const approverName = optionalString(body.approved_by_name, 'approved_by_name', 300);
   if (isResponse(approverName)) return approverName;
@@ -2811,9 +2813,8 @@ const resendOfficialApprovalPdf = async (
   if (!validId(applicationId)) return errorResponse('Application ID must be a valid UUID.', 400);
   const body = await parseJson(request);
   if (isResponse(body)) return body;
-  const requestId = requiredString(body.send_request_id, 'Send request ID', 64);
+  const requestId = officialEmailSendRequestId(request, body);
   if (isResponse(requestId)) return requestId;
-  if (!validId(requestId)) return errorResponse('Send request ID must be a valid UUID.', 400);
 
   return withApplicationErasureWriteLease(auth.supabase, applicationId, async () => {
     const { data: application, error: applicationError } = await auth.supabase

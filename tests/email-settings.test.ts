@@ -297,6 +297,11 @@ test('existing callback email uses persisted settings without changing its recip
     assert.match(String(resendPayload.html), /Configured message for afternoon\./);
     assert.match(String(resendPayload.html), /Custom Button/);
     assert.match(String(resendPayload.html), /Preview Applicant/);
+    assert.match(String(resendPayload.html), /Mobile Number/);
+    assert.match(String(resendPayload.html), /Program of Interest[\s\S]*?Spoken English/);
+    assert.match(String(resendPayload.html), /Preferred Contact Time/);
+    assert.match(String(resendPayload.html), /Message[\s\S]*?Please call me\./);
+    assert.match(String(resendPayload.html), /Consent[\s\S]*?Yes/);
     assert.match(String(resendPayload.html), /https:\/\/media\.example\/email-assets\/11111111-1111-4111-8111-111111111111\.jpg/);
   } finally {
     globalThis.fetch = originalFetch;

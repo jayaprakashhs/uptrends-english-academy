@@ -420,6 +420,7 @@ useEffect(() => {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const approvingApplicationIdsRef = useRef(new Set<string>());
   const resendingOfficialPdfIdsRef = useRef(new Set<string>());
   const [deleteApplicationCandidate, setDeleteApplicationCandidate] = useState<StudentApplication | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
@@ -1296,6 +1297,7 @@ const saveOfficialHeaderPhoto = async () => {
 
   // Action: Approve Application (with official PDF verification & email)
   const handleApproveApp = async (appId: string) => {
+    if (approvingApplicationIdsRef.current.has(appId)) return;
     const joiningInformationErrors = getJoiningInformationErrors(applicationJoiningInfo);
     if (!isValidJoiningInformation(applicationJoiningInfo)) {
       setActionMessage({
@@ -1304,6 +1306,7 @@ const saveOfficialHeaderPhoto = async () => {
       });
       return;
     }
+    approvingApplicationIdsRef.current.add(appId);
     setActionMessage(null);
     setLoading(true);
     try {
@@ -1317,12 +1320,13 @@ const saveOfficialHeaderPhoto = async () => {
       }
       const joiningInformationSaved = await queueJoiningInformationSave(appId, applicationJoiningInfo, version);
       if (!joiningInformationSaved) return;
+      const sendRequestId = crypto.randomUUID();
       const res = await fetchAdmin('/api/approve-application', {
         method: 'POST',
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), 'Idempotency-Key': sendRequestId },
         body: JSON.stringify({
           application_id: appId,
-          send_request_id: crypto.randomUUID(),
+          send_request_id: sendRequestId,
           approved_by_name: currentAdmin.full_name,
           joining_information: { ...applicationJoiningInfo },
         }),
@@ -1357,6 +1361,7 @@ const saveOfficialHeaderPhoto = async () => {
     } catch (err: any) {
       setActionMessage({ type: 'error', text: err.message || 'Error approving application.' });
     } finally {
+      approvingApplicationIdsRef.current.delete(appId);
       setLoading(false);
     }
   };
@@ -1367,13 +1372,14 @@ const saveOfficialHeaderPhoto = async () => {
     setResendingOfficialPdfId(appId);
     setResendOfficialPdfMessage(null);
     try {
+      const sendRequestId = crypto.randomUUID();
       const response = await fetchAdmin(`/api/admin/applications/${appId}/resend-official-pdf`, {
         method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ send_request_id: crypto.randomUUID() }),
+        headers: { ...getAuthHeaders(), 'Idempotency-Key': sendRequestId },
+        body: JSON.stringify({ send_request_id: sendRequestId }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) {
+      if (!response.ok || data?.email_status !== 'Sent with official PDF attachment') {
         throw new Error(data?.error || 'The email provider did not confirm delivery.');
       }
       setResendOfficialPdfMessage({
