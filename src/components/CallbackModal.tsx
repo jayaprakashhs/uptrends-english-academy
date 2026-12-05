@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, PhoneCall, CheckCircle, AlertCircle, Clock, Send } from 'lucide-react';
 import { isValidContactEmail, normalizeIndianMobileNumber } from '../../contact-validation';
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
+import { RequiredMark } from './RequiredMark';
 
 interface CallbackModalProps {
   isOpen: boolean;
@@ -152,7 +153,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Full Name *
+                  Full Name <RequiredMark />
                 </label>
                 <input
                   type="text"
@@ -167,7 +168,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                    Mobile Number *
+                    Mobile Number <RequiredMark />
                   </label>
                   <input
                     type="tel"
@@ -216,7 +217,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-orange-600" />
-                  <span>Preferred Contact Time *</span>
+                  <span>Preferred Contact Time <RequiredMark /></span>
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {(['Morning', 'Afternoon', 'Evening'] as const).map((time) => (
@@ -257,11 +258,12 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
                   type="checkbox"
                   id="consent"
                   checked={consent}
+                  aria-required="true"
                   onChange={(e) => setConsent(e.target.checked)}
                   className="mt-1 h-4 w-4 text-orange-600 rounded-sm border-slate-300 focus:ring-orange-500"
                 />
                 <label htmlFor="consent" className="text-xs text-slate-600 leading-tight">
-                  I authorize Uptrend’s English Academy to contact me on my mobile number regarding courses and admissions.
+                  I authorize Uptrend’s English Academy to contact me on my mobile number regarding courses and admissions. <RequiredMark />
                 </label>
               </div>
 

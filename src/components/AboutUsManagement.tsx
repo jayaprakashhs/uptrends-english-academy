@@ -10,6 +10,7 @@ import {
   isInstructorSkillIcon,
   normalizeInstructorSkills,
 } from './InstructorProfileCard';
+import { RequiredMark } from './RequiredMark';
 
 const DEFAULT_VIDEO_URL = 'https://www.youtube.com/watch?v=ScMzIvxBSi4';
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -667,7 +668,7 @@ export const AboutUsManagement: React.FC<{ currentAdmin: AdminProfile }> = ({ cu
 
                 <div className="grid min-w-0 content-start gap-3">
                   <label className="block min-w-0 space-y-1 text-xs font-semibold text-slate-700">
-                    Instructor Name <span className="text-rose-600">*</span>
+                    Instructor Name <RequiredMark />
                     <input
                       required
                       value={instructorDraft.full_name}
@@ -677,7 +678,7 @@ export const AboutUsManagement: React.FC<{ currentAdmin: AdminProfile }> = ({ cu
                     />
                   </label>
                   <label className="block min-w-0 space-y-1 text-xs font-semibold text-slate-700">
-                    Designation <span className="text-rose-600">*</span>
+                    Designation <RequiredMark />
                     <input
                       required
                       value={instructorDraft.designation}
@@ -699,7 +700,7 @@ export const AboutUsManagement: React.FC<{ currentAdmin: AdminProfile }> = ({ cu
               </div>
 
               <label className="block min-w-0 space-y-1 text-xs font-semibold text-slate-700">
-                Biography <span className="text-rose-600">*</span>
+                Biography <RequiredMark />
                 <textarea
                   required
                   rows={4}
@@ -904,7 +905,7 @@ export const AboutUsManagement: React.FC<{ currentAdmin: AdminProfile }> = ({ cu
 
           <form onSubmit={saveVideoConfiguration} className="min-w-0 space-y-3 sm:space-y-4">
             <label className="block space-y-1 text-xs font-semibold text-slate-700">
-              YouTube video URL
+              YouTube video URL <RequiredMark />
               <input
                 type="url"
                 required

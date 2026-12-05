@@ -13,6 +13,7 @@ import { CheckCircle2, AlertCircle, Upload, ArrowRight, FileCheck, RefreshCw, Ta
 import { isValidContactEmail, normalizeIndianMobileNumber } from '../../contact-validation';
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
 import { PremiumDropdown } from '../components/PremiumDropdown';
+import { RequiredMark } from '../components/RequiredMark';
 
 const applicationBenefits = [
   {
@@ -75,6 +76,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
     selectedProgram ? selectedProgram.id : (publishedPrograms[0]?.id || '')
   );
   const [dateOfBirth, setDateOfBirth] = useState('');
+  const [dateOfBirthError, setDateOfBirthError] = useState<string | null>(null);
   const dateOfBirthInputRef = React.useRef<HTMLInputElement | null>(null);
   const [address, setAddress] = useState('');
   const [place, setPlace] = useState('');
@@ -229,6 +231,11 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
     setCategoryValidationAttempted(true);
     const categoryFields = validateCategoryFields();
     setCategoryErrors(categoryFields.valid ? {} : categoryFields.errors);
+    if (!dateOfBirth) {
+      setDateOfBirthError('Please enter your Date of Birth.');
+      return;
+    }
+    setDateOfBirthError(null);
 
     // Client-side validations
     if (!studentName.trim()) {
@@ -293,7 +300,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
           ...categoryFields.value,
           program_id: programId,
           program_name: progTitle,
-          date_of_birth: dateOfBirth || null,
+          date_of_birth: dateOfBirth,
           address: address || null,
           message: message || null,
           photo_base64: photoPreview,
@@ -452,7 +459,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
               <div className="grid grid-cols-1 gap-5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Student Full Name *
+                    Student Full Name <RequiredMark />
                   </label>
                   <input
                     type="text"
@@ -466,7 +473,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
 
                 <div>
                   <label htmlFor="application-qualification-category" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Qualification Category *
+                    Qualification Category <RequiredMark />
                   </label>
                   <PremiumDropdown
                     id="application-qualification-category"
@@ -493,7 +500,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   <div className="grid grid-cols-1 gap-5">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                        Mobile Number *
+                        Mobile Number <RequiredMark />
                       </label>
                       <input
                         type="tel"
@@ -513,7 +520,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   <div className="grid grid-cols-1 gap-5">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                        Email ID *
+                        Email ID <RequiredMark />
                       </label>
                       <input
                         type="email"
@@ -538,7 +545,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Parent / Guardian Details</h3>
                   <div className="mt-3 grid grid-cols-1 gap-5">
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      Parent Phone Number *
+                      Parent Phone Number <RequiredMark />
                       <input
                         id="application-parent-phone"
                         type="tel"
@@ -557,7 +564,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                       <ContactValidationMessage id="application-parent-mobile-validation" state={contactValidation.mobileCheck} />
                     </label>
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      Parent Email ID *
+                      Parent Email ID <RequiredMark />
                       <input
                         id="application-parent-email"
                         type="email"
@@ -577,7 +584,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                       <p className="mt-1 text-[11px] text-slate-400 normal-case">Confirmation and application updates will be delivered to this address.</p>
                     </label>
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      School Name *
+                      School Name <RequiredMark />
                       <input
                         id="application-school-name"
                         type="text"
@@ -592,7 +599,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                       {renderCategoryError('school_name')}
                     </label>
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      Which Class Are You Studying? *
+                      Which Class Are You Studying? <RequiredMark />
                       <input
                         id="application-qualification"
                         type="text"
@@ -614,7 +621,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
               {qualificationCategory === 'Graduate' && (
                 <div className="grid grid-cols-1 gap-5">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    College Name *
+                    College Name <RequiredMark />
                     <input
                       id="application-college-name"
                       type="text"
@@ -629,7 +636,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                     {renderCategoryError('college_name')}
                   </label>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Qualification *
+                    Qualification <RequiredMark />
                     <input
                       id="application-qualification"
                       type="text"
@@ -650,7 +657,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
               {qualificationCategory === 'Working' && (
                 <div className="grid grid-cols-1 gap-5">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Occupation *
+                    Occupation <RequiredMark />
                     <input
                       id="application-occupation"
                       type="text"
@@ -666,7 +673,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                     {renderCategoryError('occupation')}
                   </label>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Qualification *
+                    Qualification <RequiredMark />
                     <input
                       id="application-qualification"
                       type="text"
@@ -687,7 +694,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
               <div className="grid grid-cols-1 gap-5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Selected Program *
+                    Selected Program
                   </label>
                   <PremiumDropdown
                     id="application-selected-program"
@@ -703,24 +710,35 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
 
                 <div>
                   <label htmlFor="application-date-of-birth" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Date of Birth (Optional)
+                    Date of Birth <RequiredMark />
                   </label>
                   <div onClick={openDatePicker} className="w-full cursor-pointer">
                     <input
                       ref={dateOfBirthInputRef}
                       id="application-date-of-birth"
                       type="date"
+                      required
                       value={dateOfBirth}
-                      onChange={(e) => setDateOfBirth(e.target.value)}
-                      className="w-full cursor-pointer px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                      onChange={(e) => {
+                        setDateOfBirth(e.target.value);
+                        if (e.target.value) setDateOfBirthError(null);
+                      }}
+                      aria-invalid={Boolean(dateOfBirthError)}
+                      aria-describedby={dateOfBirthError ? 'application-date-of-birth-error' : undefined}
+                      className={`w-full cursor-pointer px-4 py-2.5 rounded-xl border text-sm focus:outline-hidden focus:ring-2 focus:ring-orange-500 ${dateOfBirthError ? 'border-rose-600' : 'border-slate-300'}`}
                     />
                   </div>
+                  {dateOfBirthError && (
+                    <p id="application-date-of-birth-error" role="alert" className="mt-1 text-[11px] font-medium text-rose-700">
+                      {dateOfBirthError}
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-5">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Place *
+                  Place <RequiredMark />
                   <input
                     id="application-place"
                     type="text"
@@ -736,7 +754,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   {renderCategoryError('place')}
                 </label>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  City *
+                  City <RequiredMark />
                   <input
                     id="application-city"
                     type="text"
@@ -781,7 +799,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   <span className="w-6 h-6 rounded-full bg-orange-100 text-orange-600 text-xs flex items-center justify-center font-bold">
                     2
                   </span>
-                  <span>Passport-Size Photograph *</span>
+                  <span>Passport-Size Photograph <RequiredMark /></span>
                 </div>
                 <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
                   Strictly ≤ 300 KB
@@ -855,7 +873,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                   className="mt-1 h-4 w-4 text-orange-600 rounded-sm border-slate-300 focus:ring-orange-500"
                 />
                 <label htmlFor="privacy" className="text-xs text-slate-700 leading-relaxed cursor-pointer">
-                  <strong>Privacy Consent:</strong> I confirm that the details and photograph provided above are accurate and belong to me. I authorize Uptrend’s English Academy to store these details securely in the database and contact me regarding my admission status.
+                  <strong>Privacy Consent: <RequiredMark /></strong> I confirm that the details and photograph provided above are accurate and belong to me. I authorize Uptrend’s English Academy to store these details securely in the database and contact me regarding my admission status.
                 </label>
               </div>
             </div>

@@ -99,6 +99,7 @@ const publicContactSubmissions: Array<{
       place: 'Vijayanagar',
       city: 'Davangere',
       program_name: 'English',
+      date_of_birth: '2000-01-01',
       privacy_consent: true,
       photo_base64: 'data:image/jpeg;base64,/9j/2Q==',
     },
@@ -1476,6 +1477,7 @@ test('application and gallery uploads use separate native buckets and content me
           place: 'Vijayanagar',
           city: 'Davangere',
           program_name: 'English',
+          date_of_birth: '2000-01-01',
           privacy_consent: true,
           photo_base64: 'data:image/jpeg;base64,/9j/2Q==',
         }),
@@ -1749,6 +1751,7 @@ test('native R2 upload failures return errors without persisting application or 
           place: 'Vijayanagar',
           city: 'Davangere',
           program_name: 'English',
+          date_of_birth: '2000-01-01',
           privacy_consent: true,
           photo_base64: image,
         }),
@@ -1822,6 +1825,7 @@ test('database write failures clean up uploads from the matching native bucket',
           place: 'Vijayanagar',
           city: 'Davangere',
           program_name: 'English',
+          date_of_birth: '2000-01-01',
           privacy_consent: true,
           photo_base64: image,
         }),
@@ -1971,6 +1975,21 @@ test('public contact submissions normalize contacts without checking callback/de
       assert.equal('archived_at' in result.insertedRecords[0].body, false);
       assert.equal('archived_by' in result.insertedRecords[0].body, false);
     }
+  }
+});
+
+test('application API rejects missing Date of Birth before uploading or inserting records', async () => {
+  const submission = publicContactSubmissions.find(({ path }) => path === '/api/apply');
+  assert.ok(submission);
+  if (!submission) return;
+
+  for (const dateOfBirth of [undefined, null, '']) {
+    const body = { ...submission.body, date_of_birth: dateOfBirth };
+    const { response, insertedRecords, applicationMedia } = await submitPublicContact(submission.path, body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'Please enter your Date of Birth.' });
+    assert.equal(insertedRecords.length, 0);
+    assert.equal(applicationMedia.puts.length, 0);
   }
 });
 

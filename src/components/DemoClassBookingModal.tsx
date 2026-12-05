@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { isValidIndianMobileNumber } from '../../demo-class-request';
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
 import { PremiumDropdown } from './PremiumDropdown';
+import { RequiredMark } from './RequiredMark';
 
 interface DemoClassBookingModalProps {
   isOpen: boolean;
@@ -178,21 +179,21 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="text-xs font-bold text-slate-700">
-                Full Name *
+                Full Name <RequiredMark />
                 <input name="full_name" value={form.full_name} onChange={updateForm} required maxLength={150} autoComplete="name" className={inputClassName} />
               </label>
               <label className="text-xs font-bold text-slate-700">
-                Mobile Number *
+                Mobile Number <RequiredMark />
                 <input name="mobile" type="tel" value={form.mobile} onChange={updateForm} onBlur={() => void contactValidation.validateMobile(form.mobile)} aria-invalid={Boolean(contactValidation.mobileCheck.error)} aria-describedby="demo-mobile-validation" required maxLength={30} autoComplete="tel" placeholder="+91 90000 00000" className={`${inputClassName} ${contactValidation.mobileCheck.error ? 'border-rose-600' : ''}`} />
                 <ContactValidationMessage id="demo-mobile-validation" state={contactValidation.mobileCheck} />
               </label>
               <label className="text-xs font-bold text-slate-700">
-                Email ID *
+                Email ID <RequiredMark />
                 <input name="email" type="email" value={form.email} onChange={updateForm} onBlur={() => void contactValidation.validateEmail(form.email)} aria-invalid={Boolean(contactValidation.emailCheck.error)} aria-describedby="demo-email-validation" required maxLength={320} autoComplete="email" className={`${inputClassName} ${contactValidation.emailCheck.error ? 'border-rose-600' : ''}`} />
                 <ContactValidationMessage id="demo-email-validation" state={contactValidation.emailCheck} />
               </label>
               <div className="text-xs font-bold text-slate-700">
-                <label htmlFor="demo-qualification-category">Qualification Category *</label>
+                <label htmlFor="demo-qualification-category">Qualification Category <RequiredMark /></label>
                 <PremiumDropdown
                   id="demo-qualification-category"
                   name="qualification_category"
@@ -213,30 +214,30 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
               {form.qualification_category === 'Student' && (
                 <>
                   <label className="text-xs font-bold text-slate-700">
-                    Parent Name *
+                    Parent Name <RequiredMark />
                     <input name="parent_name" value={form.parent_name} onChange={updateForm} required maxLength={150} className={inputClassName} />
                   </label>
                   <label className="text-xs font-bold text-slate-700">
-                    School or College Name *
+                    School or College Name <RequiredMark />
                     <input name="school_or_college_name" value={form.school_or_college_name} onChange={updateForm} required maxLength={200} className={inputClassName} />
                   </label>
                 </>
               )}
               {form.qualification_category === 'Graduate' && (
                 <label className="text-xs font-bold text-slate-700">
-                  College Name *
+                  College Name <RequiredMark />
                   <input name="college_name" value={form.college_name} onChange={updateForm} required maxLength={200} className={inputClassName} />
                 </label>
               )}
               {form.qualification_category === 'Working' && (
                 <label className="text-xs font-bold text-slate-700">
-                  Profession or Occupation *
+                  Profession or Occupation <RequiredMark />
                   <input name="profession" value={form.profession} onChange={updateForm} required maxLength={200} className={inputClassName} />
                 </label>
               )}
 
               <label className="text-xs font-bold text-slate-700 sm:col-span-2">
-                Educational Qualification / Course *
+                Educational Qualification / Course <RequiredMark />
                 <input
                   name="educational_qualification"
                   value={form.educational_qualification}
@@ -248,15 +249,15 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({ is
                 />
               </label>
               <label className="text-xs font-bold text-slate-700">
-                Date of Birth *
+                Date of Birth <RequiredMark />
                 <input ref={dateOfBirthInputRef} name="date_of_birth" type="date" value={form.date_of_birth} onChange={updateForm} onClick={openDatePicker} required max={today} className={`${inputClassName} cursor-pointer`} />
               </label>
               <label className="text-xs font-bold text-slate-700">
-                City *
+                City <RequiredMark />
                 <input name="city" value={form.city} onChange={updateForm} required maxLength={120} autoComplete="address-level2" className={inputClassName} />
               </label>
               <label className="text-xs font-bold text-slate-700 sm:col-span-2">
-                Address *
+                Address <RequiredMark />
                 <textarea name="address" value={form.address} onChange={updateForm} required maxLength={2000} rows={2} autoComplete="street-address" className={inputClassName} />
               </label>
               <label className="text-xs font-bold text-slate-700 sm:col-span-2">

@@ -1498,6 +1498,9 @@ app.post('/api/callback-request', async (req, res) => {
     if (!full_name || !mobile || !preferred_contact_time) {
       return res.status(400).json({ error: 'Full name, mobile number, and preferred contact time are required.' });
     }
+    if (consent !== true) {
+      return res.status(400).json({ error: 'Consent is required to submit this request.' });
+    }
     if (typeof mobile !== 'string' || (email !== null && email !== undefined && typeof email !== 'string')) {
       return res.status(400).json({ error: 'Enter a valid email address and Indian mobile number.' });
     }

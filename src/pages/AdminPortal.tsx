@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PremiumDropdown } from '../components/PremiumDropdown';
+import { RequiredMark } from '../components/RequiredMark';
 
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
@@ -3608,7 +3609,7 @@ const res = await fetchAdmin(url, {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Title</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Title <RequiredMark /></label>
                     <input
                       type="text"
                       value={mediaForm.title || ''}
@@ -3630,7 +3631,7 @@ const res = await fetchAdmin(url, {
 
                   <div>
                     <label htmlFor="media-audience-tag" className="mb-1 block text-[11px] font-bold text-slate-700">
-                      Audience Tag <span className="text-rose-600">*</span>
+                      Audience Tag <RequiredMark />
                     </label>
                     <PremiumDropdown
                       id="media-audience-tag"
@@ -3648,7 +3649,9 @@ const res = await fetchAdmin(url, {
 
                   {mediaForm.media_type === 'photo' ? (
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Upload Photo</label>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Upload Photo {!mediaForm.media_url && <RequiredMark />}
+                      </label>
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
@@ -3665,7 +3668,7 @@ const res = await fetchAdmin(url, {
                   ) : (
                     <>
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">YouTube URL</label>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">YouTube URL <RequiredMark /></label>
                         <input
                           type="url"
                           value={mediaForm.youtube_url || ''}
@@ -3849,11 +3852,11 @@ const res = await fetchAdmin(url, {
               {editingFaq && (
                 <form onSubmit={handleSaveFaq} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
                   <label className="block text-xs font-semibold text-slate-700">
-                    Question
+                    Question <RequiredMark />
                     <input required maxLength={1000} value={editingFaq.question || ''} onChange={(event) => setEditingFaq({ ...editingFaq, question: event.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" />
                   </label>
                   <label className="block text-xs font-semibold text-slate-700">
-                    Answer
+                    Answer <RequiredMark />
                     <textarea required maxLength={10000} rows={5} value={editingFaq.answer || ''} onChange={(event) => setEditingFaq({ ...editingFaq, answer: event.target.value })} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg" />
                   </label>
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
@@ -4614,19 +4617,23 @@ const res = await fetchAdmin(url, {
                       ['approvalMessage', 'Approval banner'], ['address', 'Academy address'], ['phone', 'Phone number'],
                       ['email', 'Academy email'], ['hours', 'Opening hours'], ['footerText', 'Footer text'],
                       ['motivationalTagline', 'Academy tagline'],
-                    ] as const).map(([field, label]) => (
-                      <label key={field} className="text-xs font-semibold text-slate-700">{label}
-                        <input value={officialDocumentSettings[field]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, [field]: event.target.value }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
-                      </label>
-                    ))}
+                    ] as const).map(([field, label]) => {
+                      const required = field === 'academyName' || field === 'heading' || field === 'approvalMessage';
+                      return (
+                        <label key={field} className="text-xs font-semibold text-slate-700">
+                          {label}{required && <RequiredMark />}
+                          <input required={required} value={officialDocumentSettings[field]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, [field]: event.target.value }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
+                        </label>
+                      );
+                    })}
                     <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Introductory message
                       <textarea rows={3} value={officialDocumentSettings.welcomeMessage} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, welcomeMessage: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
                     </label>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     {(['student', 'course', 'joining'] as OfficialSection[]).map((section) => (
-                      <label key={section} className="text-xs font-semibold text-slate-700">{section} section heading
-                        <input value={officialDocumentSettings.sectionHeadings[section]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, sectionHeadings: { ...current.sectionHeadings, [section]: event.target.value } }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
+                      <label key={section} className="text-xs font-semibold text-slate-700">{section} section heading <RequiredMark />
+                        <input required value={officialDocumentSettings.sectionHeadings[section]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, sectionHeadings: { ...current.sectionHeadings, [section]: event.target.value } }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
                       </label>
                     ))}
                   </div>
@@ -4715,9 +4722,10 @@ const res = await fetchAdmin(url, {
                           />
                         </label>
                         <label className="block text-xs font-semibold text-slate-700">
-                          Description
+                          Description <RequiredMark />
                           <textarea
                             rows={5}
+                            required={isSuperAdmin}
                             value={term.description}
                             readOnly={!isSuperAdmin}
                             onChange={(event) => setOfficialTerms((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))}
@@ -5135,7 +5143,7 @@ const res = await fetchAdmin(url, {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <label htmlFor="application-joining-date" className="block font-semibold text-slate-700">
-                    Joining Date
+                    Joining Date <RequiredMark />
                     <input
                       id="application-joining-date"
                       type="date"
@@ -5153,7 +5161,7 @@ const res = await fetchAdmin(url, {
                     )}
                   </label>
                   <label htmlFor="application-class-schedule" className="block font-semibold text-slate-700">
-                    Class Schedule
+                    Class Schedule <RequiredMark />
                     <select
                       id="application-class-schedule"
                       required
@@ -5175,7 +5183,7 @@ const res = await fetchAdmin(url, {
                     )}
                   </label>
                   <label htmlFor="application-class-timings" className="block font-semibold text-slate-700">
-                    Class Timings
+                    Class Timings <RequiredMark />
                     <select
                       id="application-class-timings"
                       required
@@ -5197,7 +5205,7 @@ const res = await fetchAdmin(url, {
                     )}
                   </label>
                   <label htmlFor="application-joining-venue" className="block font-semibold text-slate-700">
-                    Venue
+                    Venue <RequiredMark />
                     <input
                       id="application-joining-venue"
                       required
@@ -5350,11 +5358,12 @@ const res = await fetchAdmin(url, {
               </p>
             )}
             <label htmlFor="delete-application-confirmation" className="block text-sm font-semibold text-slate-800">
-              Type DELETE to confirm
+              Type DELETE to confirm <RequiredMark />
             </label>
             <input
               id="delete-application-confirmation"
               type="text"
+              required
               autoComplete="off"
               spellCheck={false}
               value={deleteConfirmation}
@@ -5452,7 +5461,7 @@ const res = await fetchAdmin(url, {
                 )}
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Title</label>
+                <label className="font-bold text-slate-700 block mb-1">Title <RequiredMark /></label>
                 <input
                   type="text"
                   required
@@ -5462,7 +5471,7 @@ const res = await fetchAdmin(url, {
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Short Description</label>
+                <label className="font-bold text-slate-700 block mb-1">Short Description <RequiredMark /></label>
                 <textarea
                   rows={2}
                   required
@@ -5472,7 +5481,7 @@ const res = await fetchAdmin(url, {
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Full Description</label>
+                <label className="font-bold text-slate-700 block mb-1">Full Description <RequiredMark /></label>
                 <textarea
                   rows={3}
                   required
@@ -5502,7 +5511,7 @@ const res = await fetchAdmin(url, {
                 </div>
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Target Audience</label>
+                <label className="font-bold text-slate-700 block mb-1">Target Audience <RequiredMark /></label>
                 <input
                   type="text"
                   required
@@ -5552,7 +5561,7 @@ const res = await fetchAdmin(url, {
             </h3>
             <form onSubmit={handleSaveAnnouncement} className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Announcement Text</label>
+                <label className="font-bold text-slate-700 block mb-1">Announcement Text <RequiredMark /></label>
                 <textarea
                   rows={3}
                   required

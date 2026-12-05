@@ -124,6 +124,10 @@ test('application form passes the shared byte limit rather than a kilobyte numbe
   const applyForm = await readFile(new URL('../src/pages/ApplyNow.tsx', import.meta.url), 'utf8');
   assert.match(applyForm, /compressPassportPhoto\(file, MAX_APPLICATION_PHOTO_BYTES\)/);
   assert.doesNotMatch(applyForm, /compressPassportPhoto\(file,\s*300\)/);
+  assert.match(applyForm, /Date of Birth <RequiredMark \/>/);
+  assert.match(applyForm, /id="application-date-of-birth"[\s\S]*?type="date"[\s\S]*?required/);
+  assert.match(applyForm, /Please enter your Date of Birth\./);
+  assert.doesNotMatch(applyForm, /Date of Birth \(Optional\)/);
 });
 
 test('oversized photo is iteratively compressed and converted to JPEG', async () => {

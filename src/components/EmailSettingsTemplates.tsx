@@ -3,6 +3,7 @@ import { Eye, Image, Monitor, RotateCcw, Save, Smartphone, Trash2, Upload, X } f
 import { applyEmailTemplate, DEFAULT_EMAIL_SETTINGS, normalizeEmailSettings, type EmailSettings, type EmailTemplateKey } from '../../email-settings';
 import { DEFAULT_EMAIL_HERO_IMAGE_URL, renderBrandedEmail } from '../../email-template';
 import type { AdminProfile } from '../types';
+import { RequiredMark } from './RequiredMark';
 
 interface EmailSettingsTemplatesProps {
   currentAdmin: AdminProfile;
@@ -67,15 +68,17 @@ const InputField: React.FC<{
   label: string;
   value: string;
   disabled: boolean;
+  required?: boolean;
   type?: 'text' | 'url' | 'email' | 'tel' | 'color';
   onChange: (value: string) => void;
-}> = ({ label, value, disabled, type = 'text', onChange }) => (
+}> = ({ label, value, disabled, required = false, type = 'text', onChange }) => (
   <label className="block min-w-0 text-xs font-semibold text-slate-700">
-    {label}
+    {label}{required && <RequiredMark />}
     <input
       type={type}
       value={value}
       disabled={disabled}
+      required={required}
       onChange={(event) => onChange(event.target.value)}
       className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3 text-sm disabled:bg-slate-100 disabled:text-slate-500"
     />
@@ -399,6 +402,19 @@ export const EmailSettingsTemplates: React.FC<EmailSettingsTemplatesProps> = ({
     ['email', 'Email address', 'email'],
     ['website', 'Website', 'url'],
   ];
+  const requiredBrandingFields = new Set<keyof EmailSettings['branding']>([
+    'academyName',
+    'headerText',
+    'headerBackgroundColor',
+    'headerTextColor',
+    'accentColor',
+    'footerBackgroundColor',
+    'footerTextColor',
+    'address',
+    'phone',
+    'email',
+    'website',
+  ]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -527,6 +543,7 @@ export const EmailSettingsTemplates: React.FC<EmailSettingsTemplatesProps> = ({
                       key={key}
                       label={label}
                       type={type}
+                      required={requiredBrandingFields.has(key)}
                       value={draft.branding[key]}
                       disabled={disabled}
                       onChange={(value) => updateBranding(key, value)}
@@ -543,12 +560,12 @@ export const EmailSettingsTemplates: React.FC<EmailSettingsTemplatesProps> = ({
                   <p className="mt-1 text-xs text-slate-500">Supported tokens: {'{{academyName}}'}, {'{{program}}'}, {'{{recipientName}}'}, {'{{applicationReference}}'}, and {'{{preferredTime}}'}.</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <InputField label="Notification heading" value={template.heading} disabled={disabled} onChange={(value) => updateTemplate('heading', value)} />
+                  <InputField label="Notification heading" value={template.heading} required disabled={disabled} onChange={(value) => updateTemplate('heading', value)} />
                   <InputField label="Button label (blank hides button)" value={template.buttonLabel} disabled={disabled} onChange={(value) => updateTemplate('buttonLabel', value)} />
                   <TextAreaField label="Introductory message" value={template.message} disabled={disabled} onChange={(value) => updateTemplate('message', value)} />
                   <TextAreaField label="Follow-up message" value={template.followUp} disabled={disabled} onChange={(value) => updateTemplate('followUp', value)} />
                   <InputField label="Button URL (HTTPS)" type="url" value={template.buttonUrl} disabled={disabled} onChange={(value) => updateTemplate('buttonUrl', value)} />
-                  <InputField label="Button color" type="color" value={template.buttonColor} disabled={disabled} onChange={(value) => updateTemplate('buttonColor', value)} />
+                  <InputField label="Button color" type="color" value={template.buttonColor} required disabled={disabled} onChange={(value) => updateTemplate('buttonColor', value)} />
                 </div>
               </section>
 

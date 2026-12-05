@@ -2140,14 +2140,15 @@ const submitApplication = async (request: Request, env: Env): Promise<Response> 
   if (programId !== null && (typeof programId !== 'string' || !validId(programId))) {
     return errorResponse('program_id must be a valid program ID.', 400);
   }
-  const dateOfBirth = body.date_of_birth === undefined || body.date_of_birth === null || body.date_of_birth === '' ? null : body.date_of_birth;
-  if (dateOfBirth !== null) {
-    const parsedDate = typeof dateOfBirth === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)
-      ? Date.parse(`${dateOfBirth}T00:00:00.000Z`)
-      : Number.NaN;
-    if (!Number.isFinite(parsedDate) || new Date(parsedDate).toISOString().slice(0, 10) !== dateOfBirth) {
-      return errorResponse('date_of_birth must be a valid date in YYYY-MM-DD format.', 400);
-    }
+  const dateOfBirth = body.date_of_birth;
+  if (typeof dateOfBirth !== 'string' || dateOfBirth.trim() === '') {
+    return errorResponse('Please enter your Date of Birth.', 400);
+  }
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)
+    ? Date.parse(`${dateOfBirth}T00:00:00.000Z`)
+    : Number.NaN;
+  if (!Number.isFinite(parsedDate) || new Date(parsedDate).toISOString().slice(0, 10) !== dateOfBirth) {
+    return errorResponse('date_of_birth must be a valid date in YYYY-MM-DD format.', 400);
   }
   const address = optionalString(body.address, 'address', 3000);
   const message = optionalString(body.message, 'message', 5000);

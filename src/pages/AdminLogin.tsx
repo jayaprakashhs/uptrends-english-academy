@@ -4,6 +4,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { findAdminProfile } from '../lib/adminAuth';
 import type { AdminProfile } from '../types';
 import { ShieldCheck, Lock, Mail, AlertCircle, ArrowLeft, ArrowRight, HelpCircle } from 'lucide-react';
+import { RequiredMark } from '../components/RequiredMark';
 
 interface AdminLoginProps {
   onLoginSuccess: (userProfile: AdminProfile) => void;
@@ -121,7 +122,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
 
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-              Admin Email Address
+              Admin Email Address <RequiredMark />
             </label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
@@ -138,7 +139,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
 
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-              Password
+              Password <RequiredMark />
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
