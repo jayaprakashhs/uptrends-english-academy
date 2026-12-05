@@ -1318,19 +1318,34 @@ const saveOfficialHeaderPhoto = async () => {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           application_id: appId,
+          send_request_id: crypto.randomUUID(),
           approved_by_name: currentAdmin.full_name,
           joining_information: { ...applicationJoiningInfo },
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to approve application.');
+        const message = data?.error || 'Failed to approve application.';
+        if (data?.approval_completed) {
+          setSelectedApp((application) => application?.id === appId
+            ? { ...application, status: 'Accepted' }
+            : application);
+          setApplications((items) => items.map((application) => application.id === appId
+            ? { ...application, status: 'Accepted' }
+            : application));
+          setResendOfficialPdfMessage({ type: 'error', text: message });
+          void fetchAllData();
+        }
+        throw new Error(message);
+      }
+      if (data?.email_status !== 'Sent with official PDF attachment') {
+        throw new Error(data?.error || 'The email provider did not confirm delivery.');
       }
 
       setActionMessage({
         type: 'success',
-        text: `Application approved! Official PDF attached and approval email triggered (${data.email_status}).`,
+        text: 'Application approved and Official PDF email delivered successfully.',
       });
       selectedApplicationIdRef.current = null;
       setSelectedApp(null);
@@ -1351,14 +1366,15 @@ const saveOfficialHeaderPhoto = async () => {
       const response = await fetchAdmin(`/api/admin/applications/${appId}/resend-official-pdf`, {
         method: 'POST',
         headers: getAuthHeaders(),
+        body: JSON.stringify({ send_request_id: crypto.randomUUID() }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(data?.error || 'Unable to resend the Official Admission Approval PDF.');
+        throw new Error(data?.error || 'The email provider did not confirm delivery.');
       }
       setResendOfficialPdfMessage({
         type: 'success',
-        text: data?.message || 'Official Admission Approval PDF sent successfully.',
+        text: 'Official PDF email delivered successfully.',
       });
     } catch (error) {
       setResendOfficialPdfMessage({
@@ -5228,11 +5244,11 @@ const res = await fetchAdmin(url, {
                 {selectedApp.status === 'Accepted' && (
                   <button
                     type="button"
-                    disabled={resendingOfficialPdfId === selectedApp.id}
+                    disabled={loading || resendingOfficialPdfId === selectedApp.id}
                     onClick={() => void handleResendOfficialPdf(selectedApp.id)}
                     className="min-h-10 rounded-xl bg-[#123B78] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2D60] disabled:cursor-wait disabled:opacity-60"
                   >
-                    {resendingOfficialPdfId === selectedApp.id ? 'Sending Official PDF…' : 'Resend Official PDF'}
+                    {resendingOfficialPdfId === selectedApp.id ? 'Sending Official PDF…' : 'Send Official PDF Again'}
                   </button>
                 )}
                 {selectedApp.status === 'Accepted' && (

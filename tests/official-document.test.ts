@@ -17,6 +17,7 @@ import { handleApiRequest } from '../worker-api';
 const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const applicationId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const programId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const approvalSendRequestId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const photoKey = 'applications/dddddddd-dddd-4ddd-8ddd-dddddddddddd.png';
 const pngBytes = Uint8Array.from(
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XQAAAAASUVORK5CYII=', 'base64'),
@@ -738,9 +739,12 @@ test('approval attaches and stores the PDF generated from the immutable issuance
 
   await withAdminFetch('admin', async (request, url) => {
     if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
-      assert.equal(request.headers.get('Idempotency-Key'), `student-approval-${applicationId}`);
+      assert.equal(request.headers.get('Idempotency-Key'), `official-approval-${approvalSendRequestId}`);
       emailPayloads.push(await request.json() as Record<string, unknown>);
       return Response.json({ id: 'resend-message-id' });
+    }
+    if (url.pathname === '/rest/v1/applications' && request.method === 'GET') {
+      return Response.json([{ id: applicationId, status: 'Pending', email: student.email }]);
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
       const updates = await request.json() as { joining_information: unknown };
@@ -765,6 +769,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith('/official_document_email_attempts')) {
+      if (request.method === 'GET') return Response.json([]);
       attemptWrites.push({
         method: request.method,
         body: await request.json() as Record<string, unknown>,
@@ -780,6 +785,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     const response = await handleApiRequest(
       authorizedRequest('/api/approve-application', 'POST', {
         application_id: applicationId,
+        send_request_id: approvalSendRequestId,
         approved_by_name: 'Test Admin',
         joining_information: snapshot.joining_information,
       }),
@@ -822,6 +828,217 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.doesNotMatch(attachedText, /Other Course|Spoken English|Business English/);
 });
 
+test('all admin roles can approve once and send accepted Official PDFs for 10 and 100 distinct clicks', async () => {
+  const roles = [
+    { role: 'staff' as const, id: applicationId, issuanceId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' },
+    { role: 'admin' as const, id: '22222222-2222-4222-8222-222222222222', issuanceId: '33333333-3333-4333-8333-333333333333' },
+    { role: 'super_admin' as const, id: '44444444-4444-4444-8444-444444444444', issuanceId: '55555555-5555-4555-8555-555555555555' },
+  ];
+  const joiningInformation = {
+    joiningDate: '2026-02-01',
+    classSchedule: 'Monday to Saturday',
+    classTimings: '8:00 AM – 9:00 AM',
+    venue: 'Davanagere Ram & Co Circle',
+  };
+  const savedPdf = await generateOfficialPdf({
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS },
+    student,
+    course: selectedCourse,
+  });
+  const fixtures = new Map(roles.map(({ role, id, issuanceId }) => {
+    const snapshot = {
+      application: {
+        id,
+        application_reference: `UEA-APP-2026-${role.toUpperCase()}`,
+        student_id: `UEA-STU-2026-${role.toUpperCase()}`,
+        student_name: student.fullName,
+        email: `${role}@example.com`,
+        mobile: student.mobile,
+        qualification: student.qualification,
+        date_of_birth: student.dateOfBirth,
+        address: student.address,
+        photo_object_key: null,
+        program_name: student.programName,
+        approved_at: '2026-02-01T10:00:00.000Z',
+      },
+      program: { name: selectedCourse.name, duration: selectedCourse.duration, level: selectedCourse.level },
+      document_settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS },
+      joining_information: joiningInformation,
+    };
+    const issuance = {
+      id: issuanceId,
+      application_id: id,
+      application_reference: snapshot.application.application_reference,
+      student_id: snapshot.application.student_id,
+      snapshot,
+      pdf_object_key: `official-documents/${id}/v1-${issuanceId}.pdf`,
+      version_number: 1,
+      issuance_type: 'approval',
+      status: 'ready',
+    };
+    return [id, {
+      role,
+      application: { id, status: 'Pending', email: snapshot.application.email },
+      result: {
+        application: { ...snapshot.application, status: 'Accepted' },
+        issuance,
+      },
+      issuance,
+    }];
+  }));
+  const attemptRecords = new Map<string, Record<string, unknown>>();
+  const providerKeys = new Set<string>();
+  const attachmentContents: string[] = [];
+  let approvalRpcCalls = 0;
+  let applicationInsertCount = 0;
+  let emailSendCount = 0;
+  let clickNumber = 0;
+  const nextRequestId = () => `66666666-6666-4666-8666-${String(++clickNumber).padStart(12, '0')}`;
+  const env = makeWorkerEnv({
+    APPLICATION_MEDIA: {
+      get: async (key: string) => key.startsWith('official-documents/')
+        ? {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(savedPdf);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'application/pdf' },
+        }
+        : null,
+      put: async () => undefined,
+      delete: async () => undefined,
+      list: async () => ({ objects: [] }),
+    },
+  });
+  const handleRestRequest = async (request: Request, url: URL): Promise<Response> => {
+    if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
+      const requestId = request.headers.get('Idempotency-Key')?.replace(/^official-approval-/, '') || '';
+      assert.match(requestId, /^[0-9a-f-]{36}$/i);
+      assert.equal(providerKeys.has(requestId), false);
+      providerKeys.add(requestId);
+      const email = await request.json() as { to: string; attachments?: Array<{ content: string }> };
+      assert.ok(email.to.endsWith('@example.com'));
+      assert.equal(email.attachments?.length, 1);
+      attachmentContents.push(email.attachments?.[0].content || '');
+      emailSendCount += 1;
+      return Response.json({ id: `provider-${emailSendCount}` });
+    }
+    if (url.pathname === '/rest/v1/applications' && request.method === 'POST') {
+      applicationInsertCount += 1;
+      return new Response(null, { status: 201 });
+    }
+    if (url.pathname === '/rest/v1/applications' && request.method === 'GET') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      const fixture = fixtures.get(id);
+      return Response.json(fixture ? [fixture.application] : []);
+    }
+    if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
+      return Response.json({ id: applicationId, status: 'Pending', joining_information: joiningInformation });
+    }
+    if (url.pathname.endsWith('/rpc/approve_application_with_official_snapshot')) {
+      approvalRpcCalls += 1;
+      const body = await request.json() as { p_application_id: string };
+      const fixture = fixtures.get(body.p_application_id);
+      assert.ok(fixture);
+      fixture.application.status = 'Accepted';
+      return Response.json(fixture.result);
+    }
+    if (url.pathname === '/rest/v1/official_document_issuances') {
+      const id = url.searchParams.get('application_id')?.replace(/^eq\./, '') || '';
+      const fixture = fixtures.get(id);
+      return Response.json(fixture ? [fixture.issuance] : []);
+    }
+    if (url.pathname === '/rest/v1/official_document_email_attempts') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      if (request.method === 'GET') {
+        const attempt = attemptRecords.get(id);
+        return Response.json(attempt ? [attempt] : []);
+      }
+      const body = await request.json() as Record<string, unknown>;
+      if (request.method === 'POST') {
+        attemptRecords.set(String(body.id), { ...body, result: 'pending' });
+        return new Response(null, { status: 204 });
+      }
+      const attemptId = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      attemptRecords.set(attemptId, { ...attemptRecords.get(attemptId), ...body });
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/rest/v1/application_notifications') {
+      if (request.method === 'GET') {
+        assert.equal(url.searchParams.get('limit'), '1');
+        return Response.json([{
+          id: '77777777-7777-4777-8777-777777777777',
+          application_id: applicationId,
+          notification_type: 'student_approval',
+          status: 'Sent',
+        }]);
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/rest/v1/site_branding') return Response.json([]);
+    if (url.pathname === '/rest/v1/email_template_settings') return Response.json([]);
+    throw new Error(`Unexpected request: ${url.hostname}${url.pathname}`);
+  };
+
+  for (const fixture of fixtures.values()) {
+    await withAdminFetch(fixture.role, handleRestRequest, async () => {
+      const requestId = nextRequestId();
+      const response = await handleApiRequest(
+        authorizedRequest('/api/approve-application', 'POST', {
+          application_id: fixture.application.id,
+          send_request_id: requestId,
+          approved_by_name: 'Test Admin',
+          joining_information: joiningInformation,
+        }),
+        env,
+      );
+      assert.equal(response.status, 200);
+      assert.equal((await response.json() as { email_status: string }).email_status, 'Sent with official PDF attachment');
+
+      const acceptedClickCount = fixture.role === 'staff' ? 10 : fixture.role === 'admin' ? 100 : 1;
+      const acceptedRequestIds: string[] = [];
+      for (let index = 0; index < acceptedClickCount; index += 1) {
+        const acceptedRequestId = nextRequestId();
+        acceptedRequestIds.push(acceptedRequestId);
+        const acceptedResponse = await handleApiRequest(
+          authorizedRequest('/api/approve-application', 'POST', {
+            application_id: fixture.application.id,
+            send_request_id: acceptedRequestId,
+          }),
+          env,
+        );
+        assert.equal(acceptedResponse.status, 200);
+        assert.equal((await acceptedResponse.json() as { application_status: string }).application_status, 'Accepted');
+        assert.equal(fixture.application.status, 'Accepted');
+      }
+
+      const sendsBeforeReplay = emailSendCount;
+      const replay = await handleApiRequest(
+        authorizedRequest('/api/approve-application', 'POST', {
+          application_id: fixture.application.id,
+          send_request_id: acceptedRequestIds[0],
+        }),
+        env,
+      );
+      assert.equal(replay.status, 200);
+      assert.equal((await replay.json() as { replayed_request: boolean }).replayed_request, true);
+      assert.equal(emailSendCount, sendsBeforeReplay);
+    });
+  }
+
+  assert.equal(approvalRpcCalls, 3);
+  assert.equal(applicationInsertCount, 0);
+  assert.equal(emailSendCount, 114);
+  assert.equal(providerKeys.size, 114);
+  assert.equal(attemptRecords.size, 114);
+  assert.equal(attachmentContents.length, 114);
+  for (const content of attachmentContents) {
+    assert.equal(Buffer.from(content, 'base64').subarray(0, 5).toString(), '%PDF-');
+  }
+});
+
 test('approval records a failed delivery without exposing an automatic retry endpoint', async () => {
   const logoKey = 'official-document-assets/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png';
   const uploadedPdfs: string[] = [];
@@ -833,6 +1050,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   let approvalCalls = 0;
   const resendPayloads: Record<string, unknown>[] = [];
   const attemptWrites: Array<{ method: string; body: Record<string, unknown> }> = [];
+  const approvalAttempts = new Map<string, Record<string, unknown>>();
   const snapshot = {
     application: {
       id: applicationId,
@@ -864,6 +1082,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   };
   const application = {
     id: applicationId,
+    status: 'Pending',
     application_reference: student.applicationNumber,
     student_id: student.studentId,
     student_name: 'Editable Current Name',
@@ -923,7 +1142,7 @@ test('approval records a failed delivery without exposing an automatic retry end
     }
     if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
       emailAttempts += 1;
-      assert.equal(request.headers.get('Idempotency-Key'), `student-approval-${applicationId}`);
+      assert.equal(request.headers.get('Idempotency-Key'), `official-approval-${approvalSendRequestId}`);
       resendPayloads.push(await request.json() as Record<string, unknown>);
       if (emailAttempts === 1) return Response.json({ message: 'Temporary provider failure.' }, { status: 503 });
       return Response.json({ id: 'resend-message-id' });
@@ -935,6 +1154,7 @@ test('approval records a failed delivery without exposing an automatic retry end
       assert.equal(requestBody.p_approver_id, userId);
       assert.equal(requestBody.p_approver_name, 'Test Admin');
       assert.deepEqual(requestBody.p_joining_information, snapshot.joining_information);
+      application.status = 'Accepted';
       return Response.json({ application, issuance });
     }
     if (url.pathname.endsWith('/application_notifications')) {
@@ -950,10 +1170,18 @@ test('approval records a failed delivery without exposing an automatic retry end
       return Response.json([{ id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', status: deliveryStatus }]);
     }
     if (url.pathname.endsWith('/official_document_email_attempts')) {
-      attemptWrites.push({
-        method: request.method,
-        body: await request.json() as Record<string, unknown>,
-      });
+      const requestId = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      if (request.method === 'GET') {
+        const existingAttempt = approvalAttempts.get(requestId);
+        return Response.json(existingAttempt ? [existingAttempt] : []);
+      }
+      const body = await request.json() as Record<string, unknown>;
+      attemptWrites.push({ method: request.method, body });
+      if (request.method === 'POST') {
+        approvalAttempts.set(String(body.id), { ...body, result: 'pending' });
+      } else {
+        approvalAttempts.set(requestId, { ...approvalAttempts.get(requestId), ...body });
+      }
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
@@ -970,6 +1198,7 @@ test('approval records a failed delivery without exposing an automatic retry end
     const approvalRequest = () => handleApiRequest(
       authorizedRequest('/api/approve-application', 'POST', {
         application_id: applicationId,
+        send_request_id: approvalSendRequestId,
         approved_by_name: 'Test Admin',
         joining_information: snapshot.joining_information,
       }),
@@ -977,11 +1206,18 @@ test('approval records a failed delivery without exposing an automatic retry end
     );
 
     const firstApproval = await approvalRequest();
-    assert.equal(firstApproval.status, 200);
-    const firstBody = await firstApproval.json() as { email_status: string; student_id: string };
-    assert.match(firstBody.email_status, /^Failed:/);
-    assert.equal(firstBody.student_id, student.studentId);
+    assert.equal(firstApproval.status, 502);
+    const firstBody = await firstApproval.json() as { error: string; application_status: string; approval_completed: boolean };
+    assert.match(firstBody.error, /Temporary provider failure/);
+    assert.equal(firstBody.application_status, 'Accepted');
+    assert.equal(firstBody.approval_completed, true);
     assert.equal(deliveryStatus, 'Failed');
+
+    const duplicateRequest = await approvalRequest();
+    assert.equal(duplicateRequest.status, 502);
+    assert.match((await duplicateRequest.json() as { error: string }).error, /Temporary provider failure/);
+    assert.equal(emailAttempts, 1);
+    assert.equal(approvalAttempts.size, 1);
 
     const retry = await handleApiRequest(
       authorizedRequest('/api/retry-notification', 'POST', {
@@ -1010,7 +1246,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   assert.equal(attemptWrites.length, 2);
   assert.equal(attemptWrites[0].body.action_type, 'approval');
   assert.equal(attemptWrites[1].body.result, 'failure');
-  assert.equal(attemptWrites[1].body.failure_code, 'email_delivery_failed');
+  assert.equal(attemptWrites[1].body.failure_code, 'Temporary provider failure.');
   assert.deepEqual(uploadedPdfs, [`official-documents/${applicationId}/v1-${issuance.id}.pdf`]);
   assert.ok(assetReads.includes(logoKey));
   assert.equal(deliveryStatus, 'Failed');
@@ -1097,6 +1333,7 @@ test('approved students can receive repeated current Official PDF resends with a
   });
   let emailAttempts = 0;
   let applicationUpdates = 0;
+  const providerIdempotencyKeys: string[] = [];
 
   const unauthorized = await handleApiRequest(
     new Request(`https://academy.example/api/admin/applications/${applicationId}/resend-official-pdf`, {
@@ -1106,10 +1343,20 @@ test('approved students can receive repeated current Official PDF resends with a
   );
   assert.equal(unauthorized.status, 401);
 
-  await withAdminFetch('staff', async (request, url) => {
+  let requestNumber = 0;
+  const nextRequestId = () => `11111111-1111-4111-8111-${String(++requestNumber).padStart(12, '0')}`;
+  const resendWithId = (sendRequestId: string) => handleApiRequest(
+    authorizedRequest(`/api/admin/applications/${applicationId}/resend-official-pdf`, 'POST', {
+      send_request_id: sendRequestId,
+    }),
+    env,
+  );
+  const handleRestRequest = async (request: Request, url: URL): Promise<Response> => {
     if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
       emailAttempts += 1;
-      assert.equal(request.headers.get('Idempotency-Key'), null);
+      const idempotencyKey = request.headers.get('Idempotency-Key');
+      assert.match(idempotencyKey || '', /^official-approval-[0-9a-f-]{36}$/i);
+      providerIdempotencyKeys.push(idempotencyKey || '');
       emailPayloads.push(await request.json() as Record<string, unknown>);
       if (emailAttempts === 3) {
         return Response.json({ message: 'Temporary provider failure.' }, { status: 503 });
@@ -1130,6 +1377,11 @@ test('approved students can receive repeated current Official PDF resends with a
       return Response.json([{ document_data: savedSettings }]);
     }
     if (url.pathname === '/rest/v1/official_document_email_attempts') {
+      if (request.method === 'GET') {
+        const requestId = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+        const existingAttempt = attempts.get(requestId);
+        return Response.json(existingAttempt ? [existingAttempt] : []);
+      }
       const body = await request.json() as Record<string, unknown>;
       auditWrites.push({ method: request.method, body });
       if (request.method === 'POST') {
@@ -1150,9 +1402,12 @@ test('approved students can receive repeated current Official PDF resends with a
     }
     if (url.pathname === '/rest/v1/email_template_settings') return Response.json([]);
     throw new Error(`Unexpected request: ${url.hostname}${url.pathname}`);
-  }, async () => {
+  };
+  await withAdminFetch('staff', handleRestRequest, async () => {
     const resend = () => handleApiRequest(
-      authorizedRequest(`/api/admin/applications/${applicationId}/resend-official-pdf`, 'POST'),
+      authorizedRequest(`/api/admin/applications/${applicationId}/resend-official-pdf`, 'POST', {
+        send_request_id: nextRequestId(),
+      }),
       env,
     );
     application.status = 'Pending';
@@ -1165,20 +1420,38 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(second.status, 200);
     const failed = await resend();
     assert.equal(failed.status, 502);
-    assert.match((await failed.json() as { error: string }).error, /Email delivery was not confirmed/);
+    assert.match((await failed.json() as { error: string }).error, /Temporary provider failure/);
     const afterFailure = await resend();
     assert.equal(afterFailure.status, 200);
+
+    const replayId = nextRequestId();
+    assert.equal((await resendWithId(replayId)).status, 200);
+    assert.equal((await resendWithId(replayId)).status, 200);
+    for (let index = 0; index < 10; index += 1) {
+      assert.equal((await resend()).status, 200);
+    }
+    for (let index = 0; index < 100; index += 1) {
+      assert.equal((await resend()).status, 200);
+    }
   });
 
-  assert.equal(emailAttempts, 4);
-  assert.equal(emailPayloads.length, 4);
+  for (const role of ['admin', 'super_admin'] as const) {
+    await withAdminFetch(role, handleRestRequest, async () => {
+      assert.equal((await resendWithId(nextRequestId())).status, 200);
+      assert.equal(application.status, 'Accepted');
+    });
+  }
+
+  assert.equal(emailAttempts, 117);
+  assert.equal(emailPayloads.length, 117);
+  assert.equal(new Set(providerIdempotencyKeys).size, 117);
   assert.equal(applicationUpdates, 0);
   assert.equal(application.status, 'Accepted');
-  assert.equal(auditWrites.filter((write) => write.method === 'POST').length, 4);
-  assert.equal(auditWrites.filter((write) => write.method === 'PATCH').length, 4);
+  assert.equal(auditWrites.filter((write) => write.method === 'POST').length, 117);
+  assert.equal(auditWrites.filter((write) => write.method === 'PATCH').length, 117);
   assert.deepEqual(
     [...attempts.values()].map((attempt) => attempt.result),
-    ['success', 'success', 'failure', 'success'],
+    ['success', 'success', 'failure', ...Array(114).fill('success')],
   );
   for (const audit of auditWrites.filter((write) => write.method === 'POST')) {
     assert.equal(audit.body.application_id, applicationId);
@@ -1210,8 +1483,10 @@ test('local Express routing and the Admin Portal expose the protected resend act
   ]);
   assert.match(serverSource, /\/api\/admin\/applications\/:id\/resend-official-pdf/);
   assert.match(workerSource, /resend-official-pdf\$/);
-  assert.match(adminSource, /selectedApp\.status === 'Accepted'[\s\S]{0,1200}Resend Official PDF/);
-  assert.match(adminSource, /resendingOfficialPdfIdsRef\.current\.has\(appId\)/);
+  assert.match(adminSource, /selectedApp\.status === 'Accepted'[\s\S]{0,1200}Send Official PDF Again/);
+  assert.match(adminSource, /send_request_id: crypto\.randomUUID\(\)/);
+  assert.match(adminSource, /throw new Error\(data\?\.error \|\| 'The email provider did not confirm delivery\.'/);
+  assert.match(adminSource, /data\?\.email_status !== 'Sent with official PDF attachment'/);
 });
 
 test('super admins can list and download detached official-document history by application reference', async () => {
