@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderBrandedEmail, submittedFormDetails } from '../email-template';
+import { demoClassRequestEmailDetails, renderBrandedEmail, submittedFormDetails } from '../email-template';
 
 test('renders the reference header, fixed navy and orange palette, and dynamic notification content', () => {
   const email = renderBrandedEmail(
@@ -136,6 +136,67 @@ test('builds notification details from submitted fields with readable labels and
   assert.match(email.text, /Additional Information: Not provided/);
   assert.match(email.text, /Consent: Yes/);
   assert.match(email.text, /Future Form Field: Included without a separate email field list/);
+});
+
+test('builds academy demo request details using only the selected qualification category fields', () => {
+  const categoryCases = [
+    {
+      category: 'Student',
+      included: ['Parent Name', 'School or College Name'],
+      excluded: ['College Name', 'Profession or Occupation'],
+    },
+    {
+      category: 'Graduate',
+      included: ['College Name'],
+      excluded: ['Parent Name', 'School or College Name', 'Profession or Occupation'],
+    },
+    {
+      category: 'Working',
+      included: ['Profession or Occupation'],
+      excluded: ['Parent Name', 'School or College Name', 'College Name'],
+    },
+  ];
+  const commonDetails = [
+    ['Full Name', 'Taylor Example'],
+    ['Mobile Number', '+91 90000 00000'],
+    ['Email Address', 'taylor@example.com'],
+    ['Program of Interest', 'Spoken English'],
+    ['Educational Qualification / Course', 'B.Com'],
+    ['Date of Birth', '2000-01-01'],
+    ['Address', '1 Test Street'],
+    ['City', 'Davangere'],
+    ['Request Date', '06 Dec 2026, 01:55 AM'],
+  ];
+
+  for (const { category, included, excluded } of categoryCases) {
+    const details = demoClassRequestEmailDetails({
+      full_name: 'Taylor Example',
+      mobile: '+91 90000 00000',
+      email: 'taylor@example.com',
+      program_name: 'Spoken English',
+      qualification_category: category,
+      parent_name: 'Parent Example',
+      school_or_college_name: 'Example School',
+      college_name: 'Example College',
+      profession: 'Teacher',
+      educational_qualification: 'B.Com',
+      date_of_birth: '2000-01-01',
+      address: '1 Test Street',
+      city: 'Davangere',
+      additional_information: '',
+    }, '06 Dec 2026, 01:55 AM');
+    const email = renderBrandedEmail({ title: 'New Free Demo Class Request', details });
+
+    for (const [label, value] of commonDetails) assert.ok(email.text.includes(`${label}: ${value}`));
+    assert.ok(email.text.includes(`Qualification Category: ${category}`));
+    for (const label of included) assert.match(email.text, new RegExp(`${label}:`));
+    const detailLines = email.text.split('\n');
+    for (const label of excluded) {
+      assert.equal(detailLines.some((line) => line.startsWith(`${label}:`)), false);
+    }
+    assert.doesNotMatch(email.text, /Additional Information:/);
+    assert.doesNotMatch(email.text, /Not provided/);
+  }
 });
 
 test('does not expose credentials or signed query strings in logo URLs', () => {

@@ -22,6 +22,7 @@ import {
   normalizeIndianMobileNumber,
 } from './contact-validation';
 import {
+  demoClassRequestEmailDetails,
   renderBrandedEmail,
   resolvePublicEmailImageUrl,
   submittedFormDetails,
@@ -2396,10 +2397,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
         paragraphs: ['A new free demo class request has been received.'],
         status: 'Pending',
         actionMessage: 'Please follow up with the applicant to arrange the free demo class.',
-        details: [
-          ...submittedFormDetails(requestRecord),
-          { label: 'Request Date', value: requestDate },
-        ],
+        details: demoClassRequestEmailDetails(requestRecord, requestDate),
       },
     },
   ]);
@@ -2922,8 +2920,12 @@ type ApplicationErasureJob = {
 };
 
 const isApplicationErasureObjectKey = (applicationId: string, key: string): boolean => {
-  return /^applications\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(key) &&
-    validId(applicationId);
+  if (!validId(applicationId)) return false;
+  return /^applications\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(key) ||
+    new RegExp(
+      `^official-documents/${applicationId}\\.pdf$|^official-documents/${applicationId}/(?:v[0-9]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|receipt(?:-v2)?-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.pdf$`,
+      'i',
+    ).test(key);
 };
 
 const recordApplicationErasureFailure = async (
@@ -2949,26 +2951,52 @@ const deleteApplicationErasureObjects = async (
   bucket: NonNullable<Env['APPLICATION_MEDIA']>,
   applicationId: string,
   keys: string[],
-): Promise<boolean> => {
-  if (!bucket.get) return false;
+): Promise<void> => {
+  if (!bucket.get) throw new Error('R2 object verification is unavailable.');
   for (const key of keys) {
-    if (!isApplicationErasureObjectKey(applicationId, key)) return false;
-    try {
-      const existing = await bucket.get(key);
-      if (existing) {
-        if (existing.body) await existing.body.cancel();
-        await bucket.delete(key);
-      }
-      const remaining = await bucket.get(key);
-      if (remaining) {
-        if (remaining.body) await remaining.body.cancel();
-        return false;
-      }
-    } catch {
-      return false;
+    if (!isApplicationErasureObjectKey(applicationId, key)) {
+      throw new Error('An application storage key failed ownership validation.');
+    }
+    const existing = await bucket.get(key);
+    if (existing) {
+      if (existing.body) await existing.body.cancel();
+      await bucket.delete(key);
+    }
+    const remaining = await bucket.get(key);
+    if (remaining) {
+      if (remaining.body) await remaining.body.cancel();
+      throw new Error('An application storage object remains after deletion.');
     }
   }
-  return true;
+};
+
+const listApplicationErasureObjects = async (
+  bucket: NonNullable<Env['APPLICATION_MEDIA']>,
+  applicationId: string,
+): Promise<string[]> => {
+  const keys: string[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({
+      prefix: `official-documents/${applicationId}/`,
+      limit: 1000,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const object of page.objects) {
+      if (typeof object.key !== 'string') {
+        throw new Error('R2 returned an invalid application storage key.');
+      }
+      keys.push(object.key);
+    }
+    if (!page.truncated) break;
+    if (!page.cursor || cursors.has(page.cursor)) {
+      throw new Error('R2 application storage listing did not provide a valid continuation cursor.');
+    }
+    cursors.add(page.cursor);
+    cursor = page.cursor;
+  } while (true);
+  return keys;
 };
 
 const deleteApplication = async (request: Request, env: Env, id: string): Promise<Response> => {
@@ -3038,7 +3066,7 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
   }
 
   const bucket = env.APPLICATION_MEDIA;
-  if (!bucket?.get || !bucket.delete) {
+  if (!bucket?.get || !bucket.delete || !bucket.list) {
     await recordApplicationErasureFailure(
       auth.supabase,
       startedJob.job_id,
@@ -3052,7 +3080,32 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
     }, 202);
   }
 
-  const requestedKeys = [...new Set(startedJob.object_keys)].sort();
+  let listedKeys: string[];
+  try {
+    listedKeys = await listApplicationErasureObjects(bucket, startedJob.application_id);
+  } catch (error) {
+    await recordApplicationErasureFailure(
+      auth.supabase,
+      startedJob.job_id,
+      'storage_listing_failed',
+      'storage_failed',
+    );
+    console.error('Unable to inventory application R2 objects.', {
+      operation: 'admin.applications.delete.storage_listing',
+      error_code: error instanceof Error ? error.name : 'storage_listing_failed',
+    });
+    return json({
+      job_id: startedJob.job_id,
+      status: 'storage_failed',
+      error: 'Application-owned files could not be completely inventoried. No database rows were deleted; retry deletion to resume.',
+    }, 202);
+  }
+
+  const requestedKeys = [...new Set([
+    ...startedJob.object_keys,
+    ...listedKeys,
+    `official-documents/${startedJob.application_id}.pdf`,
+  ])].sort();
   const { data: recorded, error: recordError } = await auth.supabase.rpc(
     'record_application_erasure_objects',
     { p_job_id: startedJob.job_id, p_object_keys: requestedKeys },
@@ -3092,13 +3145,19 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
   }
 
   const verifiedKeys = [...new Set(recordedJob.object_keys)].sort();
-  if (!await deleteApplicationErasureObjects(bucket, startedJob.application_id, verifiedKeys)) {
+  try {
+    await deleteApplicationErasureObjects(bucket, startedJob.application_id, verifiedKeys);
+  } catch (error) {
     await recordApplicationErasureFailure(
       auth.supabase,
       startedJob.job_id,
       'storage_cleanup_failed',
       'storage_failed',
     );
+    console.error('Unable to verify application R2 object deletion.', {
+      operation: 'admin.applications.delete.storage_cleanup',
+      error_code: error instanceof Error ? error.name : 'storage_cleanup_failed',
+    });
     return json({
       job_id: startedJob.job_id,
       status: 'storage_failed',
@@ -3139,8 +3198,15 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
     job_id?: string;
     status?: string;
     deleted_counts?: Record<string, number>;
+    remaining_counts?: Record<string, number>;
   } | undefined : undefined;
-  if (completedJob?.job_id !== startedJob.job_id || completedJob.status !== 'completed') {
+  if (
+    completedJob?.job_id !== startedJob.job_id ||
+    completedJob.status !== 'completed' ||
+    completedJob.deleted_counts?.applications !== 1 ||
+    !Object.keys(completedJob.remaining_counts || {}).length ||
+    Object.values(completedJob.remaining_counts || {}).some((count) => count !== 0)
+  ) {
     await recordApplicationErasureFailure(
       auth.supabase,
       startedJob.job_id,
@@ -3156,7 +3222,8 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
   return json({
     job_id: startedJob.job_id,
     status: 'completed',
-    deleted_counts: completedJob.deleted_counts || {},
+    deleted_counts: completedJob.deleted_counts,
+    remaining_counts: completedJob.remaining_counts,
   });
 };
 

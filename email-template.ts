@@ -82,6 +82,55 @@ export const submittedFormDetails = <T extends object>(formData: T): EmailDetail
     value: formFieldValue(value),
   }));
 
+export const demoClassRequestEmailDetails = (
+  formData: Record<string, unknown>,
+  requestDate: string,
+): EmailDetail[] => {
+  const fields: Array<[string, string]> = [
+    ['full_name', 'Full Name'],
+    ['mobile', 'Mobile Number'],
+    ['email', 'Email Address'],
+    ['program_name', 'Program of Interest'],
+    ['qualification_category', 'Qualification Category'],
+  ];
+
+  if (formData.qualification_category === 'Student') {
+    fields.push(
+      ['parent_name', 'Parent Name'],
+      ['school_or_college_name', 'School or College Name'],
+    );
+  } else if (formData.qualification_category === 'Graduate') {
+    fields.push(['college_name', 'College Name']);
+  } else if (formData.qualification_category === 'Working') {
+    fields.push(['profession', 'Profession or Occupation']);
+  }
+
+  fields.push(
+    ['educational_qualification', 'Educational Qualification / Course'],
+    ['date_of_birth', 'Date of Birth'],
+    ['address', 'Address'],
+    ['city', 'City'],
+  );
+
+  const details = fields.map(([key, label]) => ({
+    label,
+    value: formFieldValue(formData[key]),
+  }));
+  const additionalInformation = formData.additional_information;
+  if (
+    additionalInformation !== null &&
+    additionalInformation !== undefined &&
+    (typeof additionalInformation !== 'string' || additionalInformation.trim() !== '')
+  ) {
+    details.push({
+      label: 'Additional Information',
+      value: formFieldValue(additionalInformation),
+    });
+  }
+  details.push({ label: 'Request Date', value: requestDate });
+  return details;
+};
+
 const DEFAULT_ACADEMY_NAME = "Uptrend's English Academy";
 const DEFAULT_LOGO_URL =
   "https://gpnfznwqwaokfzmozpxo.supabase.co/storage/v1/object/public/Uptrend's%20English%20Academy-photos/main_logo/UEA_main_02.png";

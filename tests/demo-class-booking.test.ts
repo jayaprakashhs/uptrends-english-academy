@@ -315,12 +315,11 @@ test('stores demo requests separately and sends independent applicant and academ
     assert.match(emailMessages[1].html, /Qualification Category[\s\S]*?Student/);
     assert.match(emailMessages[1].html, /Parent Name[\s\S]*?Parent Name/);
     assert.match(emailMessages[1].html, /School or College Name/);
-    assert.match(emailMessages[1].html, /Educational Qualification[\s\S]*?B\.Com/);
+    assert.match(emailMessages[1].html, /Educational Qualification \/ Course[\s\S]*?B\.Com/);
     assert.match(emailMessages[1].html, /Date of Birth[\s\S]*?2000-01-01/);
     assert.match(emailMessages[1].html, /Address[\s\S]*?1 Test Street/);
     assert.match(emailMessages[1].html, /City[\s\S]*?Davangere/);
-    assert.match(emailMessages[1].html, /Additional Information/);
-    assert.match(emailMessages[1].html, /Not provided/);
+    assert.doesNotMatch(emailMessages[1].html, /College Name:|Profession or Occupation|Additional Information/);
     assert.equal(databaseRequests.some(({ url }) => /\/(?:applications|application_notifications)\b/.test(url)), false);
 
     const workingResponse = await handleApiRequest(new Request('https://academy.example/api/demo-class-requests', {
@@ -343,10 +342,34 @@ test('stores demo requests separately and sends independent applicant and academ
     });
     assert.equal(workingResponse.status, 202);
     assert.equal(emailMessages.length, 4);
-    assert.match(emailMessages[3].html, /Profession[\s\S]*?Teacher/);
+    assert.match(emailMessages[3].html, /Profession or Occupation[\s\S]*?Teacher/);
     assert.match(emailMessages[3].html, /Additional Information[\s\S]*?Evening classes preferred/);
-    assert.match(emailMessages[3].html, /Parent Name[\s\S]*?Not provided/);
-    assert.equal(databaseRequests.filter(({ url }) => url.includes('/rest/v1/site_branding?')).length, 4);
+    assert.doesNotMatch(emailMessages[3].html, /Parent Name|School or College Name|College Name:/);
+
+    const graduateResponse = await handleApiRequest(new Request('https://academy.example/api/demo-class-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...requestBase,
+        qualification_category: 'Graduate',
+        college_name: 'Graduate College',
+        additional_information: '',
+      }),
+    }), {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+      RESEND_API_KEY: 'test-resend-key',
+      APPLICATION_NOTIFICATION_EMAIL: 'academy@example.com',
+      CLOUDFLARE_R2_PUBLIC_URL: 'https://assets.example',
+    });
+    assert.equal(graduateResponse.status, 202);
+    assert.equal(emailMessages.length, 6);
+    assert.match(emailMessages[5].html, /College Name[\s\S]*?Graduate College/);
+    assert.doesNotMatch(emailMessages[5].html, /Parent Name|School or College Name|Profession or Occupation|Additional Information/);
+    for (const label of ['Full Name', 'Mobile Number', 'Email Address', 'Program of Interest', 'Qualification Category', 'Educational Qualification / Course', 'Date of Birth', 'Address', 'City', 'Request Date']) {
+      assert.match(emailMessages[5].html, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    }
+    assert.equal(databaseRequests.filter(({ url }) => url.includes('/rest/v1/site_branding?')).length, 6);
   } finally {
     globalThis.fetch = previousFetch;
   }
