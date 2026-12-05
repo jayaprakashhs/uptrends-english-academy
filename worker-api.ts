@@ -9,6 +9,10 @@ import {
   type OfficialTermAndCondition,
 } from './official-document';
 import {
+  MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH,
+  protectOfficialPdf,
+} from './official-document-security';
+import {
   legacyUploadFilenameFromMetadata,
   managedR2ObjectKeyFromMetadata,
   MAX_APPLICATION_PHOTO_BYTES,
@@ -55,6 +59,7 @@ interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   APPLICATION_NOTIFICATION_EMAIL?: string;
+  OFFICIAL_PDF_OWNER_PASSWORD?: string;
   ASSETS?: { fetch: typeof fetch };
 }
 
@@ -1267,6 +1272,11 @@ const generatePdfFromSnapshot = async (
   env: Env,
   snapshotValue: unknown,
 ): Promise<Uint8Array | Response> => {
+  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
+  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
+    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
+    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
+  }
   if (!snapshotValue || typeof snapshotValue !== 'object' || Array.isArray(snapshotValue)) {
     return errorResponse('The saved official document snapshot is invalid.', 500);
   }
@@ -1359,13 +1369,32 @@ const generatePdfFromSnapshot = async (
       new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
       return errorResponse('The generated official PDF is empty, too large, or invalid.', 500);
     }
-    return bytes;
+    return await protectOfficialPdfWithEnvironmentSecret(env, bytes);
   } catch (error) {
     console.error('Official PDF generation failed.', {
       operation: 'official_document.pdf.generate',
       error: messageOf(error),
     });
     return errorResponse('The official PDF could not be generated. Check saved settings and Worker logs.', 503);
+  }
+};
+
+const protectOfficialPdfWithEnvironmentSecret = async (
+  env: Env,
+  bytes: Uint8Array,
+): Promise<Uint8Array | Response> => {
+  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
+  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
+    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
+    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
+  }
+  try {
+    return await protectOfficialPdf(bytes, ownerPassword);
+  } catch {
+    console.error('Official PDF protection failed.', {
+      operation: 'official_document.pdf.protect',
+    });
+    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
   }
 };
 
@@ -1390,7 +1419,7 @@ const ensureIssuedOfficialPdf = async (
     }
     if (storedKey) {
       const stored = await readPrivateR2Object(env, storedKey, 'official-documents');
-      if (!isResponse(stored)) return stored.bytes;
+      if (!isResponse(stored)) return protectOfficialPdfWithEnvironmentSecret(env, stored.bytes);
       if (stored.status !== 404) return stored;
       if (issuance.issuance_type === 'payment_update') return stored;
     }

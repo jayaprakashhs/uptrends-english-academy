@@ -13,6 +13,7 @@ interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   APPLICATION_NOTIFICATION_EMAIL?: string;
+  OFFICIAL_PDF_OWNER_PASSWORD?: string;
 }
 
 export default {

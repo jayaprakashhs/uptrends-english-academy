@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1156.0",
+    "@cantoo/pdf-lib": "2.11.1",
     "@google/genai": "^2.4.0",
     "@smithy/fetch-http-handler": "^5.8.0",
     "@supabase/supabase-js": "^2.118.0",

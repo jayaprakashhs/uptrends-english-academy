@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDict, PDFDocument as SecurePDFDocument, PDFName } from '@cantoo/pdf-lib';
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
   mergeOfficialDocumentSettings,
@@ -11,6 +13,7 @@ import {
   type OfficialStudent,
   type OfficialTermAndCondition,
 } from '../official-document';
+import { protectOfficialPdf } from '../official-document-security';
 import { SOCIAL_LINKS } from '../src/lib/socialLinks';
 import { handleApiRequest } from '../worker-api';
 
@@ -59,6 +62,11 @@ const decodePdfText = (bytes: Uint8Array): string =>
     .map((text) => Buffer.from(text[1], 'hex').toString('latin1'))
     .join('\n');
 
+const decodeOfficialPdfText = async (bytes: Uint8Array): Promise<string> => {
+  const pdf = await SecurePDFDocument.load(bytes, { password: '' });
+  return decodePdfText(await pdf.save());
+};
+
 const decodePageStreams = (pdf: PDFDocument, pageNumber: number): string => {
   const contents = pdf.getPages()[pageNumber]?.node.Contents();
   if (!contents) return '';
@@ -101,6 +109,7 @@ const makeWorkerEnv = (overrides: Record<string, unknown> = {}) => ({
   SUPABASE_URL: 'https://project.example',
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
   RESEND_API_KEY: 'test-resend-key',
+  OFFICIAL_PDF_OWNER_PASSWORD: randomBytes(32).toString('hex'),
   APPLICATION_MEDIA: {
     get: async (key: string) => {
       if (key !== photoKey) return null;
@@ -201,6 +210,60 @@ test('admission approval PDF contains real student details without fee or paymen
   ].map((label) => text.indexOf(label));
   assert.ok(contentOrder.every((index) => index >= 0));
   assert.deepEqual(contentOrder, [...contentOrder].sort((left, right) => left - right));
+});
+
+test('official PDF encryption keeps every page and watermark while restricting permissions', async () => {
+  const ownerPassword = randomBytes(32).toString('hex');
+  const longDescription = Array.from(
+    { length: 700 },
+    (_, index) => `Approved clause sentence ${index + 1} preserves its complete wording.`,
+  ).join('\n');
+  const originalBytes = await generateOfficialPdf({
+    settings: {
+      ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+      termsAndConditions: [{
+        id: 'long-term',
+        title: 'Long approved condition',
+        description: longDescription,
+        displayOrder: 0,
+        isActive: true,
+      }],
+    },
+    student,
+    course: selectedCourse,
+    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+  });
+  const originalPdf = await PDFDocument.load(originalBytes);
+  const protectedBytes = await protectOfficialPdf(originalBytes, ownerPassword);
+  const encryptedPdf = await SecurePDFDocument.load(protectedBytes, { ignoreEncryption: true });
+  const readablePdf = await SecurePDFDocument.load(protectedBytes, { password: '' });
+  const protectedSource = Buffer.from(protectedBytes).toString('latin1');
+  const permissionFlags = Number(protectedSource.match(/\/P\s+(-?\d+)/)?.[1]);
+  const watermarkResources = readablePdf.getPages()[0]?.node.Resources();
+  const watermarkObjects = watermarkResources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+
+  assert.equal(encryptedPdf.isEncrypted, true);
+  assert.equal(readablePdf.isEncrypted, false, 'students must be able to open the PDF without a password');
+  assert.equal(encryptedPdf.getPageCount(), originalPdf.getPageCount());
+  assert.equal(readablePdf.getPageCount(), originalPdf.getPageCount());
+  assert.ok(readablePdf.getPageCount() > 1);
+  assert.ok((watermarkObjects?.asMap().size || 0) > 0);
+  assert.match(protectedSource, /\/R\s+6/);
+  assert.match(protectedSource, /\/V\s+5/);
+  assert.notEqual(permissionFlags, 0);
+  assert.equal(permissionFlags & 4, 4, 'printing must be allowed');
+  assert.equal(permissionFlags & 2048, 2048, 'high-resolution printing must be allowed');
+  assert.equal(permissionFlags & 8, 0, 'content modification must be restricted');
+  assert.equal(permissionFlags & 16, 0, 'copying and extraction must be restricted');
+  assert.equal(permissionFlags & 32, 0, 'annotations must be restricted');
+  assert.equal(permissionFlags & 256, 0, 'form filling must be restricted');
+  assert.equal(permissionFlags & 512, 0, 'accessibility extraction must be restricted');
+  assert.equal(permissionFlags & 1024, 0, 'page/document assembly must be restricted');
+  assert.equal(protectedSource.includes(ownerPassword), false);
+  await assert.rejects(
+    () => protectOfficialPdf(originalBytes, randomBytes(12).toString('hex')),
+    /owner-password secret is missing or too weak/,
+  );
 });
 
 test('official PDF formats the joining date as an ordinal calendar date', async () => {
@@ -918,6 +981,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     const body = await response.json() as { student_id: string; pdf_attached: boolean };
     assert.equal(body.student_id, student.studentId);
     assert.equal(body.pdf_attached, true);
+    assert.equal(JSON.stringify(body).includes(String(env.OFFICIAL_PDF_OWNER_PASSWORD)), false);
   });
 
   assert.equal(uploaded.length, 1);
@@ -943,7 +1007,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.equal(attachments.length, 1);
   assert.match(attachments[0].filename, /UEA-APP-2026-0001/);
   const attachedPdf = new Uint8Array(Buffer.from(attachments[0].content, 'base64'));
-  const attachedText = decodePdfText(attachedPdf);
+  const attachedText = await decodeOfficialPdfText(attachedPdf);
   assert.match(attachedText, /IELTS Preparation/);
   assert.match(attachedText, /UEA-STU-2026-0001/);
   assert.match(attachedText, /01 February 2026/);
@@ -1427,7 +1491,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   assert.ok(assetReads.includes(logoKey));
   assert.equal(deliveryStatus, 'Failed');
   assert.ok(storedPdf);
-  const savedPdfText = decodePdfText(storedPdf);
+  const savedPdfText = await decodeOfficialPdfText(storedPdf);
   assert.match(savedPdfText, /IELTS Preparation/);
   assert.match(savedPdfText, /UEA-STU-2026-0001/);
   assert.doesNotMatch(savedPdfText, /FEE BREAKDOWN|Net Payable Amount|TERMS & CONDITIONS/);
@@ -1665,7 +1729,7 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(email.to, student.email);
     const attachments = email.attachments as Array<{ content: string }>;
     assert.equal(attachments.length, 1);
-    const pdfText = decodePdfText(new Uint8Array(Buffer.from(attachments[0].content, 'base64')));
+    const pdfText = await decodeOfficialPdfText(new Uint8Array(Buffer.from(attachments[0].content, 'base64')));
     assert.match(pdfText, /CURRENT SAVED RESEND HEADING/);
     assert.match(pdfText, /This currently saved clause must appear on each resent official PDF/);
     assert.match(pdfText, /IELTS Preparation/);
@@ -2936,7 +3000,7 @@ test('regenerated issued PDFs omit the visible version label', async () => {
     );
     assert.equal(response.status, 200);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const text = decodePdfText(bytes);
+    const text = await decodeOfficialPdfText(bytes);
     assert.match(text, /ADMISSION CONFIRMATION/);
     assert.match(text, /IELTS Preparation/);
     assert.doesNotMatch(text, /\b(?:document\s*)?version\s*[:#-]?\s*\d+\b/i);
@@ -2945,9 +3009,13 @@ test('regenerated issued PDFs omit the visible version label', async () => {
   assert.equal(r2Writes, 0);
 });
 
-test('ready issuance serves the immutable historical PDF from R2 without overwriting it', async () => {
+test('ready issuance protects its historical PDF for delivery without overwriting the stored file', async () => {
   const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
-  const storedPdf = Uint8Array.from(Buffer.from('%PDF-stored-immutable'));
+  const storedPdf = await generateOfficialPdf({
+    settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    student,
+    course: selectedCourse,
+  });
   let r2Reads = 0;
   let r2Writes = 0;
   let databaseUpdates = 0;
@@ -3010,7 +3078,10 @@ test('ready issuance serves the immutable historical PDF from R2 without overwri
     );
     assert.equal(response.status, 200);
     const output = new Uint8Array(await response.arrayBuffer());
-    assert.deepEqual(output, storedPdf);
+    assert.notDeepEqual(output, storedPdf);
+    assert.equal((await SecurePDFDocument.load(output, { ignoreEncryption: true })).isEncrypted, true);
+    assert.equal((await SecurePDFDocument.load(output, { password: '' })).getPageCount(), 1);
+    assert.equal((await PDFDocument.load(storedPdf)).getPageCount(), 1);
   });
 
   assert.equal(r2Reads, 1);
