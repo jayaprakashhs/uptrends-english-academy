@@ -392,7 +392,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                   <tr>
                     <th scope="col" className="px-5 py-3.5">Student</th>
                     <th scope="col" className="px-4 py-3.5">Contact</th>
-                    <th scope="col" className="px-4 py-3.5">Program</th>
+                    <th scope="col" className="px-4 py-3.5">Program of Interest</th>
                     <th scope="col" className="px-4 py-3.5">Qualification</th>
                     <th scope="col" className="px-4 py-3.5">Submitted</th>
                     <th scope="col" className="px-4 py-3.5">Status</th>
@@ -426,7 +426,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                           </a>
                         )}
                       </td>
-                      <td className="max-w-48 px-4 py-4 text-xs font-semibold text-slate-700">{request.program_name || '—'}</td>
+                      <td className="max-w-48 px-4 py-4 text-xs font-semibold text-slate-700">{request.program_name || 'Not specified'}</td>
                       <td className="max-w-48 px-4 py-4 text-xs text-slate-700">
                         <p className="font-semibold">{request.educational_qualification}</p>
                         <p className="mt-1 text-slate-500">{request.profession || request.college_name || request.school_or_college_name || '—'}</p>
@@ -514,7 +514,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                   )}
                   <p className="flex items-start gap-2 text-slate-700">
                     <GraduationCap className="h-4 w-4 shrink-0 text-orange-600" aria-hidden="true" />
-                    <span><span className="font-semibold">{request.program_name || 'Program not recorded'}</span><span className="mt-0.5 block text-slate-600">{request.educational_qualification}</span><span className="mt-0.5 block text-slate-500">{request.profession || request.college_name || request.school_or_college_name || '—'}</span></span>
+                    <span><span className="font-semibold">Program of Interest: {request.program_name || 'Not specified'}</span><span className="mt-0.5 block text-slate-600">{request.educational_qualification}</span><span className="mt-0.5 block text-slate-500">{request.profession || request.college_name || request.school_or_college_name || '—'}</span></span>
                   </p>
                   <p className="flex items-start gap-2 text-slate-600">
                     <CalendarDays className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />

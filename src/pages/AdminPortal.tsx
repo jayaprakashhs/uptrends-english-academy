@@ -2134,7 +2134,7 @@ const res = await fetchAdmin(url, {
 
   const filteredCallbacks = callbacks.filter((callback) => {
     const query = callbackSearch.toLowerCase();
-    const matchesSearch = [callback.full_name, callback.mobile, callback.email || '', callback.program_name, callback.message || '']
+    const matchesSearch = [callback.full_name, callback.mobile, callback.email || '', callback.program_name || '', callback.message || '']
       .some((value) => value.toLowerCase().includes(query));
     return matchesSearch && (callbackFilterStatus === 'All' || callback.status === callbackFilterStatus);
   });
@@ -2901,7 +2901,7 @@ const res = await fetchAdmin(url, {
                     <div className="divide-y divide-slate-100 px-5">
                       {recentCallbacks.map((callback) => (
                         <div key={callback.id} className="flex min-w-0 items-center justify-between gap-3 py-3">
-                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-900">{callback.full_name}</p><p className="mt-1 truncate text-[11px] text-slate-500">{callback.program_name} · {new Date(callback.created_at).toLocaleDateString('en-IN')}</p></div>
+                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-900">{callback.full_name}</p><p className="mt-1 truncate text-[11px] text-slate-500">{callback.program_name || 'Not specified'} · {new Date(callback.created_at).toLocaleDateString('en-IN')}</p></div>
                           <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${callback.status === 'Completed' ? 'bg-emerald-50 text-emerald-700' : callback.status === 'Contacted' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>{callback.status}</span>
                         </div>
                       ))}
@@ -3228,7 +3228,7 @@ const res = await fetchAdmin(url, {
                           <tr>
                             <th scope="col" className="px-5 py-4">Name</th>
                             <th scope="col" className="px-4 py-4">Contact</th>
-                            <th scope="col" className="px-4 py-4">Program</th>
+                            <th scope="col" className="px-4 py-4">Program of Interest</th>
                             <th scope="col" className="px-4 py-4">Preferred time</th>
                             <th scope="col" className="px-4 py-4">Message</th>
                             <th scope="col" className="px-4 py-4">Received</th>
@@ -3258,7 +3258,7 @@ const res = await fetchAdmin(url, {
                                   )}
                                 </span>
                               </td>
-                              <td className="max-w-44 px-4 py-4 font-medium text-slate-700">{callback.program_name}</td>
+                              <td className="max-w-44 px-4 py-4 font-medium text-slate-700">{callback.program_name || 'Not specified'}</td>
                               <td className="px-4 py-4">
                                 <span className="inline-flex rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[10px] font-bold text-orange-800">{callback.preferred_contact_time}</span>
                               </td>
@@ -3339,7 +3339,7 @@ const res = await fetchAdmin(url, {
                             )}
                           </div>
                           {callback.email && <a href={`mailto:${callback.email}`} className="min-w-0 break-all text-slate-600 hover:text-orange-700">{callback.email}</a>}
-                          <p className="text-slate-700"><span className="font-bold text-slate-500">Program: </span>{callback.program_name}</p>
+                          <p className="text-slate-700"><span className="font-bold text-slate-500">Program of Interest: </span>{callback.program_name || 'Not specified'}</p>
                           <p><span className="font-bold text-slate-500">Preferred time: </span><span className="font-semibold text-orange-800">{callback.preferred_contact_time}</span></p>
                         </div>
                         <p className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
@@ -5083,7 +5083,7 @@ const res = await fetchAdmin(url, {
               <div><dt className="text-slate-500">Name</dt><dd className="font-semibold text-slate-900">{selectedCallback.full_name}</dd></div>
               <div><dt className="text-slate-500">Mobile</dt><dd className="font-semibold text-slate-900">{selectedCallback.mobile}</dd></div>
               <div><dt className="text-slate-500">Email</dt><dd className="font-semibold text-slate-900">{selectedCallback.email || '—'}</dd></div>
-              <div><dt className="text-slate-500">Program</dt><dd className="font-semibold text-slate-900">{selectedCallback.program_name}</dd></div>
+              <div><dt className="text-slate-500">Program of Interest</dt><dd className="font-semibold text-slate-900">{selectedCallback.program_name || 'Not specified'}</dd></div>
               <div><dt className="text-slate-500">Preferred time</dt><dd className="font-semibold text-slate-900">{selectedCallback.preferred_contact_time}</dd></div>
               <div><dt className="text-slate-500">Received</dt><dd className="font-semibold text-slate-900">{new Date(selectedCallback.created_at).toLocaleString('en-IN')}</dd></div>
             </dl>

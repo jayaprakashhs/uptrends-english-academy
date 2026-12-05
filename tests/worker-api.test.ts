@@ -795,6 +795,7 @@ test('staff, admin, and super admin can list, update, and share demo request not
     full_name: 'Demo Applicant',
     mobile: '9876543210',
     email: 'demo@example.com',
+    program_name: 'General English',
     qualification_category: 'Student',
     parent_name: 'Parent',
     school_or_college_name: 'College',
@@ -826,6 +827,7 @@ test('staff, admin, and super admin can list, update, and share demo request not
     if (url.pathname === '/rest/v1/demo_class_requests' && request.method === 'GET') {
       assert.equal(url.searchParams.get('order'), 'created_at.desc');
       assert.match(url.searchParams.get('select') || '', /internal_notes/);
+      assert.match(url.searchParams.get('select') || '', /program_name/);
       return Response.json([{ ...requestRecord, status: requestStatus, internal_notes: internalNotes }]);
     }
     if (url.pathname === '/rest/v1/demo_class_requests' && request.method === 'PATCH') {
@@ -854,8 +856,9 @@ test('staff, admin, and super admin can list, update, and share demo request not
       const headers = { Authorization: 'Bearer test-admin-token' };
       const listResponse = await handleApiRequest(new Request('https://academy.example/api/admin/demo-class-requests', { headers }), env);
       assert.equal(listResponse.status, 200, role);
-      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null }>;
+      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null; program_name: string }>;
       assert.equal(listedRequests[0].id, requestId);
+      assert.equal(listedRequests[0].program_name, 'General English');
       assert.equal(listedRequests[0].internal_notes, internalNotes, `${role} can view notes saved by other roles`);
 
       const updateResponse = await handleApiRequest(new Request(`https://academy.example/api/admin/demo-class-requests/${requestId}`, {
@@ -942,6 +945,7 @@ test('staff, admin, and super admin can list and update callback notes without c
     }
     if (url.pathname === '/rest/v1/callback_requests' && request.method === 'GET') {
       assert.match(url.searchParams.get('select') || '', /internal_notes/);
+      assert.match(url.searchParams.get('select') || '', /program_name/);
       return Response.json([{ ...requestRecord, status: requestStatus, internal_notes: internalNotes }]);
     }
     if (url.pathname === '/rest/v1/callback_requests' && request.method === 'PATCH') {
@@ -967,8 +971,9 @@ test('staff, admin, and super admin can list and update callback notes without c
         env,
       );
       assert.equal(listResponse.status, 200, role);
-      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null }>;
+      const listedRequests = await listResponse.json() as Array<{ id: string; internal_notes: string | null; program_name: string }>;
       assert.equal(listedRequests[0].id, requestId);
+      assert.equal(listedRequests[0].program_name, 'Spoken English');
       assert.equal(listedRequests[0].internal_notes, internalNotes, `${role} can view notes saved by other roles`);
 
       const note = `${role} call notes`;

@@ -95,7 +95,7 @@ export interface CallbackRequest {
   full_name: string;
   mobile: string;
   email?: string | null;
-  program_name: string;
+  program_name: string | null;
   preferred_contact_time: 'Morning' | 'Afternoon' | 'Evening';
   message?: string | null;
   consent: boolean;
