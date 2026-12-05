@@ -9,23 +9,25 @@ const JOB_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const AUTH_HEADERS = { Authorization: 'Bearer test-session' };
 const ERASURE_OBJECT_KEYS = [
   'applications/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg',
-];
-const RETAINED_FINANCIAL_OBJECT_KEYS = [
   `official-documents/${APPLICATION_ID}.pdf`,
   `official-documents/${APPLICATION_ID}/v1-11111111-1111-4111-8111-111111111111.pdf`,
   `official-documents/${APPLICATION_ID}/v2-22222222-2222-4222-8222-222222222222.pdf`,
   `official-documents/${APPLICATION_ID}/receipt-v2-33333333-3333-4333-8333-333333333333.pdf`,
   `official-documents/${APPLICATION_ID}/receipt-v2-44444444-4444-4444-8444-444444444444.pdf`,
 ];
+const UNRELATED_APPLICATION_OBJECT = 'official-documents/dddddddd-dddd-4ddd-8ddd-dddddddddddd/v1-55555555-5555-4555-8555-555555555555.pdf';
 
 type Options = {
   role?: 'staff' | 'admin' | 'super_admin';
   missing?: boolean;
   sharedPhoto?: boolean;
-  photoRetainedForOfficialHistory?: boolean;
+  invalidDocumentReference?: boolean;
   databaseRoleRejected?: boolean;
   deleteFailures?: number;
   finalizeFailures?: number;
+  listingFailures?: number;
+  listingPages?: string[][];
+  ownershipRejected?: boolean;
 };
 
 const makeRequest = (
@@ -40,15 +42,16 @@ const makeRequest = (
 });
 
 const setup = (options: Options = {}) => {
-  const savedObjects = new Set([...ERASURE_OBJECT_KEYS, ...RETAINED_FINANCIAL_OBJECT_KEYS, 'official-document-assets/shared-logo.png']);
+  const savedObjects = new Set([...ERASURE_OBJECT_KEYS, UNRELATED_APPLICATION_OBJECT, 'official-document-assets/shared-logo.png']);
   const deletedObjects: string[] = [];
   const rpcCalls: string[] = [];
   let listCalls = 0;
   let applicationExists = !options.missing;
   let jobStatus = 'storage_pending';
-  let objectKeys = options.photoRetainedForOfficialHistory ? [] : [...ERASURE_OBJECT_KEYS];
+  let objectKeys = [...ERASURE_OBJECT_KEYS];
   let deleteFailures = options.deleteFailures || 0;
   let finalizeFailures = options.finalizeFailures || 0;
+  let listingFailures = options.listingFailures || 0;
   const bucket = {
     put: async () => undefined,
     get: async (key: string) => savedObjects.has(key) ? { body: new Response('private').body } : null,
@@ -60,8 +63,21 @@ const setup = (options: Options = {}) => {
       deletedObjects.push(key);
       savedObjects.delete(key);
     },
-    list: async ({ prefix }: { prefix?: string }) => {
+    list: async ({ prefix, cursor }: { prefix?: string; cursor?: string }) => {
       listCalls += 1;
+      if (listingFailures > 0) {
+        listingFailures -= 1;
+        throw new Error('test listing failure');
+      }
+      if (options.listingPages) {
+        const pageIndex = cursor ? Number(cursor) : 0;
+        const pageKeys = options.listingPages[pageIndex] || [];
+        return {
+          objects: pageKeys.map((key) => ({ key })),
+          truncated: pageIndex < options.listingPages.length - 1,
+          ...(pageIndex < options.listingPages.length - 1 ? { cursor: String(pageIndex + 1) } : {}),
+        };
+      }
       return {
         objects: [...savedObjects]
           .filter((key) => key.startsWith(prefix || ''))
@@ -103,6 +119,9 @@ const setup = (options: Options = {}) => {
       if (options.sharedPhoto) {
         return Response.json({ code: '55000', message: 'application_erasure_photo_not_exclusive' }, { status: 400 });
       }
+      if (options.invalidDocumentReference) {
+        return Response.json({ code: '55000', message: 'application_erasure_object_key_unverified' }, { status: 400 });
+      }
       if (!applicationExists) return Response.json([]);
       return Response.json([{
         job_id: JOB_ID,
@@ -112,6 +131,9 @@ const setup = (options: Options = {}) => {
       }]);
     }
     if (rpc === 'record_application_erasure_objects') {
+      if (options.ownershipRejected) {
+        return Response.json({ code: '22023', message: 'application_erasure_object_key_unverified' }, { status: 400 });
+      }
       objectKeys = args.p_object_keys as string[];
       return Response.json([{
         job_id: JOB_ID,
@@ -140,17 +162,35 @@ const setup = (options: Options = {}) => {
         deleted_counts: {
           applications: 1,
           application_contact_registry: 1,
-          payments_preserved: 2,
-          payment_audit_preserved: 3,
-          payment_baselines_preserved: 2,
-          fee_agreements_preserved: 1,
-          notifications_deleted: 2,
-          approval_email_state_deleted: 1,
-          official_document_issuances_preserved: 2,
+          application_payments: 2,
+          application_payment_audit: 3,
+          application_payment_historical_baseline: 2,
+          application_fee_agreements: 1,
+          application_notifications: 4,
+          official_approval_email_state: 1,
+          official_document_email_attempts: 2,
+          official_document_issuances: 2,
+          application_erasure_jobs: 1,
+          application_erasure_write_leases: 0,
+        },
+        remaining_counts: {
+          applications: 0,
+          application_contact_registry: 0,
+          application_notifications: 0,
+          official_approval_email_state: 0,
+          official_document_email_attempts: 0,
+          official_document_issuances: 0,
+          application_payments: 0,
+          application_fee_agreements: 0,
+          application_payment_audit: 0,
+          application_payment_historical_baseline: 0,
+          application_erasure_jobs: 0,
+          application_erasure_write_leases: 0,
         },
       }]);
     }
     if (rpc === 'get_application_erasure_job') {
+      if (jobStatus === 'completed') return Response.json([]);
       return Response.json([{
         job_id: JOB_ID,
         status: jobStatus,
@@ -160,10 +200,20 @@ const setup = (options: Options = {}) => {
     throw new Error(`Unexpected RPC: ${rpc}`);
   };
 
-  return { bucket, env, deletedObjects, listCalls, rpcCalls, savedObjects };
+  return {
+    bucket,
+    env,
+    deletedObjects,
+    get listCalls() {
+      return listCalls;
+    },
+    rpcCalls,
+    savedObjects,
+    isApplicationPresent: () => applicationExists,
+  };
 };
 
-test('Admin and Super Admin erase application data while retaining payments, receipts, and all official documents', async () => {
+test('Admin and Super Admin erase application data, all official documents, payments, and application files only', async () => {
   for (const role of ['admin', 'super_admin'] as const) {
     const state = setup({ role });
     const response = await handleApiRequest(
@@ -171,18 +221,26 @@ test('Admin and Super Admin erase application data while retaining payments, rec
       state.env,
     );
     assert.equal(response.status, 200);
-    const body = await response.json() as { status: string; deleted_counts: Record<string, number> };
+    const body = await response.json() as {
+      status: string;
+      deleted_counts: Record<string, number>;
+      remaining_counts: Record<string, number>;
+    };
     assert.equal(body.status, 'completed');
     assert.equal(body.deleted_counts.applications, 1);
     assert.equal(body.deleted_counts.application_contact_registry, 1);
-    assert.equal(body.deleted_counts.payments_preserved, 2);
-    assert.equal(body.deleted_counts.payment_audit_preserved, 3);
-    assert.equal(body.deleted_counts.payment_baselines_preserved, 2);
-    assert.equal(body.deleted_counts.fee_agreements_preserved, 1);
-    assert.equal(body.deleted_counts.official_document_issuances_preserved, 2);
+    assert.equal(body.deleted_counts.application_payments, 2);
+    assert.equal(body.deleted_counts.application_payment_audit, 3);
+    assert.equal(body.deleted_counts.application_payment_historical_baseline, 2);
+    assert.equal(body.deleted_counts.application_fee_agreements, 1);
+    assert.equal(body.deleted_counts.official_document_issuances, 2);
+    assert.equal(body.deleted_counts.official_document_email_attempts, 2);
+    assert.equal(body.deleted_counts.application_erasure_jobs, 1);
+    assert.ok(Object.values(body.remaining_counts).every((count) => count === 0));
     assert.deepEqual(state.deletedObjects.sort(), [...ERASURE_OBJECT_KEYS].sort());
-    for (const key of RETAINED_FINANCIAL_OBJECT_KEYS) assert.ok(state.savedObjects.has(key), key);
-    assert.equal(state.listCalls, 0);
+    for (const key of ERASURE_OBJECT_KEYS) assert.ok(!state.savedObjects.has(key), key);
+    assert.equal(state.listCalls, 1);
+    assert.ok(state.savedObjects.has(UNRELATED_APPLICATION_OBJECT));
     assert.ok(state.savedObjects.has('official-document-assets/shared-logo.png'));
   }
 });
@@ -270,17 +328,50 @@ test('shared application photos block erasure before storage or database deletio
   assert.ok(!state.rpcCalls.includes('complete_application_erasure'));
 });
 
-test('issued document photo references are preserved while application deletion completes', async () => {
-  const state = setup({ photoRetainedForOfficialHistory: true });
+test('unverified issuance or receipt key blocks erasure before any storage or database deletion', async () => {
+  const state = setup({ invalidDocumentReference: true });
+  const response = await handleApiRequest(
+    makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
+    state.env,
+  );
+  assert.equal(response.status, 409);
+  assert.match((await response.json() as { error: string }).error, /could not be verified as exclusive/);
+  assert.deepEqual(state.deletedObjects, []);
+  assert.ok(!state.rpcCalls.includes('record_application_erasure_objects'));
+  assert.ok(!state.rpcCalls.includes('complete_application_erasure'));
+});
+
+test('application document listing discovers unreferenced private PDFs but keeps unrelated content', async () => {
+  const state = setup();
+  const orphanedVersion = `official-documents/${APPLICATION_ID}/v3-66666666-6666-4666-8666-666666666666.pdf`;
+  state.savedObjects.add(orphanedVersion);
   const response = await handleApiRequest(
     makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
     state.env,
   );
   assert.equal(response.status, 200);
   assert.equal((await response.json() as { status: string }).status, 'completed');
-  assert.deepEqual(state.deletedObjects, []);
-  assert.ok(state.savedObjects.has(ERASURE_OBJECT_KEYS[0]));
-  for (const key of RETAINED_FINANCIAL_OBJECT_KEYS) assert.ok(state.savedObjects.has(key), key);
+  assert.ok(state.deletedObjects.includes(orphanedVersion));
+  assert.ok(!state.savedObjects.has(orphanedVersion));
+  assert.ok(state.savedObjects.has(UNRELATED_APPLICATION_OBJECT));
+  assert.ok(state.savedObjects.has('official-document-assets/shared-logo.png'));
+});
+
+test('R2 object inventory follows every continuation page before deleting documents', async () => {
+  const firstOrphan = `official-documents/${APPLICATION_ID}/v3-66666666-6666-4666-8666-666666666666.pdf`;
+  const secondOrphan = `official-documents/${APPLICATION_ID}/receipt-v2-77777777-7777-4777-8777-777777777777.pdf`;
+  const state = setup({ listingPages: [[firstOrphan], [secondOrphan]] });
+  state.savedObjects.add(firstOrphan);
+  state.savedObjects.add(secondOrphan);
+
+  const response = await handleApiRequest(
+    makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
+    state.env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(state.listCalls, 2);
+  assert.ok(state.deletedObjects.includes(firstOrphan));
+  assert.ok(state.deletedObjects.includes(secondOrphan));
 });
 
 test('partial R2 failure is recorded and repeated requests retry remaining objects', async () => {
@@ -291,6 +382,7 @@ test('partial R2 failure is recorded and repeated requests retry remaining objec
   assert.equal((await first.json() as { status: string }).status, 'storage_failed');
   assert.ok(state.rpcCalls.includes('fail_application_erasure'));
   assert.ok(!state.rpcCalls.includes('complete_application_erasure'));
+  assert.equal(state.isApplicationPresent(), true);
 
   const retry = await handleApiRequest(
     makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
@@ -299,6 +391,42 @@ test('partial R2 failure is recorded and repeated requests retry remaining objec
   assert.equal(retry.status, 200);
   assert.equal((await retry.json() as { status: string }).status, 'completed');
   assert.deepEqual(state.deletedObjects.sort(), [...ERASURE_OBJECT_KEYS].sort());
+});
+
+test('R2 inventory failure leaves the database untouched and allows retry', async () => {
+  const state = setup({ listingFailures: 1 });
+  const first = await handleApiRequest(
+    makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
+    state.env,
+  );
+  assert.equal(first.status, 202);
+  const firstBody = await first.json() as { status: string; error: string };
+  assert.equal(firstBody.status, 'storage_failed');
+  assert.match(firstBody.error, /could not be completely inventoried/);
+  assert.ok(state.rpcCalls.includes('fail_application_erasure'));
+  assert.ok(!state.rpcCalls.includes('complete_application_erasure'));
+  assert.equal(state.isApplicationPresent(), true);
+  assert.ok(state.savedObjects.has(ERASURE_OBJECT_KEYS[0]));
+
+  const retry = await handleApiRequest(
+    makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
+    state.env,
+  );
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json() as { status: string }).status, 'completed');
+});
+
+test('database ownership rejection prevents deleting an R2 key referenced by another application', async () => {
+  const state = setup({ ownershipRejected: true });
+  const response = await handleApiRequest(
+    makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
+    state.env,
+  );
+  assert.equal(response.status, 202);
+  assert.equal((await response.json() as { status: string }).status, 'storage_failed');
+  assert.deepEqual(state.deletedObjects, []);
+  assert.ok(state.savedObjects.has(UNRELATED_APPLICATION_OBJECT));
+  assert.ok(!state.rpcCalls.includes('complete_application_erasure'));
 });
 
 test('database failure rolls back finalization and the same job can retry after storage cleanup', async () => {
@@ -310,6 +438,8 @@ test('database failure rolls back finalization and the same job can retry after 
   assert.equal(first.status, 202);
   assert.equal((await first.json() as { status: string }).status, 'database_failed');
   assert.ok(state.deletedObjects.length > 0);
+  assert.equal(state.isApplicationPresent(), true);
+  assert.ok(state.savedObjects.has(UNRELATED_APPLICATION_OBJECT));
 
   const retry = await handleApiRequest(
     makeRequest(`/api/admin/applications/${APPLICATION_ID}`, 'DELETE', { confirmation: 'DELETE' }),
@@ -317,6 +447,7 @@ test('database failure rolls back finalization and the same job can retry after 
   );
   assert.equal(retry.status, 200);
   assert.equal((await retry.json() as { status: string }).status, 'completed');
+  assert.equal(state.isApplicationPresent(), false);
   assert.deepEqual(state.deletedObjects.sort(), [...ERASURE_OBJECT_KEYS].sort());
 });
 
@@ -336,8 +467,7 @@ test('completed deletion is idempotent and cleanup status is admin-only', async 
     makeRequest(`/api/admin/application-erasure-jobs/${JOB_ID}`, 'GET'),
     state.env,
   );
-  assert.equal(status.status, 200);
-  assert.equal((await status.json() as { status: string }).status, 'completed');
+  assert.equal(status.status, 404);
 });
 
 test('forward migration deletes only reviewed dependencies, retains a PII-minimal audit, and gates legal approval', () => {
@@ -502,6 +632,59 @@ test('forward migration removes archive and policy gates while preserving retain
   assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.complete_application_erasure\(uuid, text\[\], uuid\)[\s\S]*TO service_role/i);
   assert.doesNotMatch(migration, /DROP TABLE[^;]*(application_erasure_policy|application_erasure_policy_audit)/i);
   assert.doesNotMatch(migration, /UPDATE public\.application_erasure_policy[\s\S]*SET enabled = true/i);
+});
+
+test('permanent erasure migration deletes every reviewed application dependency and verifies no database leftovers', () => {
+  const migration = readFileSync(
+    new URL('../supabase/migrations/20261206000003_permanent_application_erasure.sql', import.meta.url),
+    'utf8',
+  );
+  const finalizer = migration.match(
+    /CREATE FUNCTION public\.complete_application_erasure\([\s\S]*?\n\$\$;/i,
+  )?.[0];
+  const starter = migration.match(
+    /CREATE OR REPLACE FUNCTION public\.begin_application_erasure\([\s\S]*?\n\$\$;/i,
+  )?.[0];
+  assert.ok(finalizer);
+  assert.ok(starter);
+
+  for (const table of [
+    'application_contact_registry',
+    'official_document_email_attempts',
+    'application_notifications',
+    'official_approval_email_state',
+    'application_payment_audit',
+    'application_payment_historical_baseline',
+    'application_fee_agreements',
+    'application_payments',
+    'official_document_issuances',
+    'application_erasure_jobs',
+    'application_erasure_write_leases',
+    'applications',
+  ]) {
+    assert.match(finalizer, new RegExp(`DELETE FROM public\\.${table}`, 'i'), table);
+    assert.match(finalizer, new RegExp(`'${table}'`, 'i'), `${table} verification`);
+  }
+  assert.match(migration, /official_document_email_attempts/i);
+  assert.match(migration, /unreviewed foreign keys to applications/i);
+  assert.match(migration, /unreviewed foreign keys to application_payments/i);
+  assert.match(migration, /unreviewed foreign keys to official_document_issuances/i);
+  assert.match(migration, /application_erasure_object_key_unverified/i);
+  assert.match(migration, /application_erasure_dependency_conflict/i);
+  assert.match(migration, /application_erasure_database_verification_failed/i);
+  assert.match(migration, /payment\.receipt_object_key/i);
+  assert.match(migration, /issuance\.pdf_object_key/i);
+  assert.match(migration, /p_verified_object_keys/i);
+  assert.doesNotMatch(finalizer, /UPDATE public\.(application_payments|application_payment_audit|application_payment_historical_baseline|application_fee_agreements|official_document_issuances)[\s\S]*SET application_id = NULL/i);
+});
+
+test('Admin deletion UI states irreversible data and file loss and only claims verified erasure', () => {
+  const portal = readFileSync(new URL('../src/pages/AdminPortal.tsx', import.meta.url), 'utf8');
+  assert.match(portal, /Student application and all associated records permanently deleted\./);
+  assert.doesNotMatch(portal, /Student application deleted; required official records were preserved\./);
+  assert.match(portal, /official documents and issuance history, payment history, and all associated files will be permanently deleted/);
+  assert.match(portal, /Provider-side object versions or backups may require separate removal/);
+  assert.match(portal, /Emails already delivered to external recipients cannot be recalled/);
 });
 
 test('safe-deletion migration protects foreign-key history and official records', () => {

@@ -192,16 +192,31 @@ HTTP 403 and cannot start or finalize deletion. The API requires typing
 `DELETE` and does not consult the retired legal/accounting or retention
 approval gate.
 
-Deletion removes the application, its contact-registry row, application
-notifications, approval-email state, and an exclusively verified photo object
-key. Official-document issuance history and PDFs, payment and fee records,
-payment audit history, and retained payment-update notifications are preserved
-and detached as needed. R2 key deletion does not guarantee removal of older
-provider-side object versions, backups, legal holds, or copies already
-delivered outside the system; apply the bucket's independent retention and
-legal-hold procedures where applicable. Policy and policy-audit data from
-`20261105000001_application_erasure_policy_management.sql` remain unchanged;
-no approval evidence is created or policy enabled by this migration.
+Apply
+`supabase/migrations/20261206000003_permanent_application_erasure.sql`
+after the migrations above to replace the deletion RPCs. The forward-only
+migration fails if it finds unreviewed foreign-key dependencies, inventories
+the application photo, issued PDF versions, payment receipts, legacy admission
+PDF, and all objects under that application's official-document prefix, then
+validates exclusive ownership before removing any R2 objects. Its database
+finalizer deletes the contact-registry row, notifications, approval-email
+state, official-document email attempts and issuance history, payment and fee
+records, payment audits and historical baselines, write leases, the application,
+and its erasure job in one transaction. It verifies there are no remaining
+application-linked rows before returning success. A storage or database
+failure keeps cleanup retryable; completed erasure jobs are deleted rather
+than retained.
+
+The worker's R2 binding provides key-based `delete` and verifies that the
+current object is no longer readable ([Cloudflare Workers API
+reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)).
+The repository does not expose bucket versioning, backup, or legal-hold
+configuration, so those provider-side settings cannot be verified from this
+migration or application code. Review the bucket configuration and any
+provider-side copies separately before claiming that historical versions or
+backups were purged. Emails already delivered externally cannot be recalled.
+The global erasure policy and its audit history are not application-specific
+and remain unchanged.
 
 ## 2.5. Super-Admin About Us Management
 

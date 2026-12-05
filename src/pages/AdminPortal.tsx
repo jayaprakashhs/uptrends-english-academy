@@ -1410,7 +1410,7 @@ const saveOfficialHeaderPhoto = async () => {
     setDeletingApplicationId(app.id);
     setApplicationDeletionStatus({
       status: 'storage_pending',
-      message: 'Permanent deletion is in progress. The application will remain until its photo cleanup and database finalization complete. Issued official documents and required records are preserved.',
+      message: 'Permanent deletion is in progress. The application and database records will remain until all associated storage objects are removed and verified.',
     });
     setActionMessage(null);
     try {
@@ -1436,7 +1436,7 @@ const saveOfficialHeaderPhoto = async () => {
       setApplicationDeletionStatus({
         jobId: result.job_id,
         status: 'completed',
-        message: 'The application and its exclusively verified photo were deleted. Issued official-document records were preserved.',
+        message: 'Student application and all associated records permanently deleted.',
       });
       setDeleteApplicationCandidate(null);
       setDeleteConfirmation('');
@@ -1448,7 +1448,7 @@ const saveOfficialHeaderPhoto = async () => {
         });
         return;
       }
-      setActionMessage({ type: 'success', text: 'Student application deleted; required official records were preserved.' });
+      setActionMessage({ type: 'success', text: 'Student application and all associated records permanently deleted.' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to delete the student application.';
       setApplicationDeletionStatus({
@@ -5427,7 +5427,7 @@ const res = await fetchAdmin(url, {
                 Permanently delete application?
               </h2>
               <p id="delete-application-warning" className="mt-2 text-sm leading-6 text-slate-700">
-                This action cannot be undone. The application and its exclusively verified photo will be deleted. Issued official documents, issuance history, and retained financial records will be preserved.
+                This action cannot be undone. The application, official documents and issuance history, payment history, and all associated files will be permanently deleted. Provider-side object versions or backups may require separate removal. Emails already delivered to external recipients cannot be recalled.
               </p>
             </div>
             <dl className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm">

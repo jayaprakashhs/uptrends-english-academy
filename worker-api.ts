@@ -3023,6 +3023,12 @@ const deleteApplication = async (request: Request, env: Env, id: string): Promis
         409,
       );
     }
+    if (startError.message.includes('application_erasure_object_key_unverified')) {
+      return errorResponse(
+        'Deletion is blocked because an associated storage key could not be verified as exclusive to this application. No files or records were deleted.',
+        409,
+      );
+    }
     if (startError.message.includes('application_erasure_photo_not_exclusive')) {
       return errorResponse(
         'The application photo cannot be verified as exclusive to this application. No files or records were deleted.',
