@@ -221,7 +221,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
                   required
                   disabled={programsLoading || Boolean(programsError) || availablePrograms.length === 0}
                   placeholder="Select a Program"
-                  className={inputClassName}
+                  className={`${inputClassName} demo-program-select`}
                   options={availablePrograms.map((program) => ({ value: program.title, label: program.title }))}
                 />
                 <p id="demo-program-status" className="mt-1 text-xs font-normal text-slate-500" role={programsError ? 'alert' : 'status'} aria-live="polite">

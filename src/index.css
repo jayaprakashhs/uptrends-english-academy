@@ -76,6 +76,38 @@
     opacity: 0.72;
   }
 
+  .premium-dropdown-trigger.demo-program-select {
+    min-height: 0;
+    padding: 0.625rem 0.75rem;
+    border-color: #cbd5e1 !important;
+    border-radius: 0.5rem;
+    color: #0f172a !important;
+    background: #fff !important;
+    box-shadow: none;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .premium-dropdown-trigger.demo-program-select:hover:not(:disabled),
+  .premium-dropdown-trigger.demo-program-select[aria-expanded="true"] {
+    border-color: #f97316 !important;
+  }
+
+  .premium-dropdown-trigger.demo-program-select:focus-visible {
+    border-color: #f97316 !important;
+    outline: 2px solid rgb(249 115 22 / 20%);
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+
+  .premium-dropdown:has(> .premium-dropdown-native:invalid) > .premium-dropdown-trigger.demo-program-select > span:first-child {
+    color: #94a3b8;
+  }
+
+  .premium-dropdown-trigger.demo-program-select .premium-dropdown-chevron {
+    color: #64748b;
+  }
+
   .premium-dropdown-chevron {
     color: #0b1f4d;
   }
