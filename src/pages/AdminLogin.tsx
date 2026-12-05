@@ -5,6 +5,7 @@ import { findAdminProfile } from '../lib/adminAuth';
 import type { AdminProfile } from '../types';
 import { ShieldCheck, Lock, Mail, AlertCircle, ArrowLeft, ArrowRight, HelpCircle } from 'lucide-react';
 import { RequiredMark } from '../components/RequiredMark';
+import { requestPasswordRecovery } from '../../password-recovery';
 
 interface AdminLoginProps {
   onLoginSuccess: (userProfile: AdminProfile) => void;
@@ -17,6 +18,8 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showConfigHelp, setShowConfigHelp] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [recoveryRequestSent, setRecoveryRequestSent] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,6 +75,28 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
     }
   };
 
+  const handlePasswordRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setRecoveryRequestSent(false);
+    setLoading(true);
+
+    try {
+      await requestPasswordRecovery(supabase, email.trim());
+      setRecoveryRequestSent(true);
+    } catch {
+      setError('We could not request password recovery. Check the email format and try again later.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const returnToLogin = () => {
+    setError(null);
+    setRecoveryRequestSent(false);
+    setShowForgotPassword(false);
+  };
+
   return (
     <div className="relative isolate flex min-h-[80vh] items-center justify-center overflow-hidden bg-[#fff8ef] py-12 px-4 sm:px-6 lg:px-8">
       <span aria-hidden="true" className="pointer-events-none absolute -left-12 top-24 h-40 w-40 rounded-full bg-sky-100/80" />
@@ -102,7 +127,70 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
           </p>
         </div>
 
-        {/* Login Form */}
+        {showForgotPassword ? (
+          <form onSubmit={handlePasswordRecovery} className="p-8 space-y-6">
+            <div>
+              <h3 className="text-lg font-extrabold text-slate-900">Reset your password</h3>
+              <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                Enter your registered email address. If an account exists, we will send a password recovery link.
+              </p>
+            </div>
+
+            {!isSupabaseConfigured && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>Password recovery is unavailable because Supabase is not configured.</span>
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {recoveryRequestSent && (
+              <div role="status" aria-live="polite" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800">
+                If an account exists for that email, a password recovery email has been requested. Check your inbox.
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-700">
+                Registered Email Address <RequiredMark />
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !isSupabaseConfigured}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-3.5 text-sm font-bold text-white shadow-md transition-all hover:bg-orange-500 disabled:opacity-50"
+            >
+              {loading ? 'Sending recovery request…' : 'Send password recovery email'}
+            </button>
+            <button
+              type="button"
+              onClick={returnToLogin}
+              className="w-full rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              Back to Admin Login
+            </button>
+          </form>
+        ) : (
+        /* Login Form */
         <form onSubmit={handleLogin} className="p-8 space-y-6">
           {!isSupabaseConfigured && (
             <div role="alert" className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2 text-amber-800 text-xs">
@@ -154,6 +242,20 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
             </div>
           </div>
 
+          <div className="-mt-3 text-right">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setRecoveryRequestSent(false);
+                setShowForgotPassword(true);
+              }}
+              className="text-xs font-semibold text-orange-700 underline-offset-2 hover:underline"
+            >
+              Forgot Password?
+            </button>
+          </div>
+
           <button
             type="submit"
             disabled={loading || !isSupabaseConfigured}
@@ -193,6 +295,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, sessionR
           )}
 
         </form>
+        )}
       </div>
       </div>
     </div>

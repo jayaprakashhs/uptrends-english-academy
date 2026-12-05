@@ -1638,6 +1638,7 @@ app.all(
     '/api/admin/applications/:id',
     '/api/admin/applications/:id/resend-official-pdf',
     '/api/admin/application-erasure-jobs/:id',
+    '/api/admin/profiles/:id/password-recovery',
     '/api/demo-class-requests',
     '/api/admin/demo-class-requests',
     '/api/admin/demo-class-requests/:id',

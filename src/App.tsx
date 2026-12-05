@@ -16,6 +16,7 @@ import { FAQs } from './pages/FAQs';
 import { ContactUs } from './pages/ContactUs';
 import { ApplyNow } from './pages/ApplyNow';
 import { AdminLogin } from './pages/AdminLogin';
+import { AdminPasswordReset } from './pages/AdminPasswordReset';
 import { AdminPortal } from './pages/AdminPortal';
 import { NotFound } from './pages/NotFound';
 import { fetchPublicJson, getPublicApiErrorMessage, PublicApiError } from './lib/publicApi';
@@ -96,8 +97,11 @@ export function App() {
 
   const navigateToPage = useCallback((page: string, replace = false) => {
     if (isAdminHost) {
-      const adminPage: AdminPage =
-        page === 'admin' || page === 'admin-portal' ? 'admin-portal' : 'admin-login';
+      const adminPage: AdminPage = page === 'admin' || page === 'admin-portal'
+        ? 'admin-portal'
+        : page === 'password-reset'
+          ? 'password-reset'
+          : 'admin-login';
       const pathname = getAdminPathForPage(adminPage);
 
       if (window.location.pathname !== pathname) {
@@ -184,6 +188,11 @@ export function App() {
       setAdminSessionRestoring(false);
       return;
     }
+    if (getAdminPageFromPath(window.location.pathname) === 'password-reset') {
+      setCurrentAdmin(null);
+      setAdminSessionRestoring(false);
+      return;
+    }
 
     let active = true;
     setAdminSessionRestoring(true);
@@ -231,7 +240,9 @@ export function App() {
     if (!isAdminHost) return;
     document.title = currentPage === 'admin-portal'
       ? "Admin Portal | Uptrend's English Academy"
-      : "Admin Login | Uptrend's English Academy";
+      : currentPage === 'password-reset'
+        ? "Reset Password | Uptrend's English Academy"
+        : "Admin Login | Uptrend's English Academy";
   }, [isAdminHost, currentPage]);
 
   useEffect(() => {
@@ -351,6 +362,10 @@ export function App() {
           logoutError={adminLogoutError}
         />
       );
+    }
+
+    if (currentPage === 'password-reset') {
+      return <AdminPasswordReset />;
     }
 
     return (

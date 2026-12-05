@@ -47,6 +47,7 @@ import {
   isValidJoiningInformationDraft,
   type JoiningInformationSettings,
 } from './joining-information';
+import { ADMIN_PASSWORD_RECOVERY_URL } from './password-recovery';
 
 interface Env {
   SUPABASE_URL?: string;
@@ -2972,6 +2973,46 @@ const updateProfile = async (request: Request, env: Env, id: string): Promise<Re
   return data ? json(data) : errorResponse('Admin profile not found.', 404);
 };
 
+const sendProfilePasswordRecovery = async (
+  request: Request,
+  env: Env,
+  profileId: string,
+): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'super_admin');
+  if (isResponse(auth)) return auth;
+
+  const { data: targetProfile, error: profileError } = await auth.supabase
+    .from('admin_profiles')
+    .select('id, role')
+    .eq('id', profileId)
+    .maybeSingle();
+  if (profileError) return errorResponse('Unable to verify the selected account.', 500);
+  if (!targetProfile) return errorResponse('Staff or Admin account not found.', 404);
+  if (targetProfile.role !== 'staff' && targetProfile.role !== 'admin') {
+    return errorResponse('Password recovery can only be initiated for Staff or Admin accounts.', 400);
+  }
+
+  const { data: authUserData, error: authUserError } =
+    await auth.supabase.auth.admin.getUserById(profileId);
+  const registeredEmail = authUserData.user?.email;
+  if (authUserError || authUserData.user?.id !== profileId || !registeredEmail) {
+    return errorResponse('Unable to retrieve the registered authentication email for this account.', 502);
+  }
+
+  try {
+    const { error: recoveryError } = await auth.supabase.auth.resetPasswordForEmail(
+      registeredEmail,
+      { redirectTo: ADMIN_PASSWORD_RECOVERY_URL },
+    );
+    if (recoveryError) {
+      return errorResponse(`Failed to send the password recovery email: ${recoveryError.message}`, 502);
+    }
+    return json({ success: true });
+  } catch (error) {
+    return errorResponse(`Failed to send the password recovery email: ${messageOf(error)}`, 502);
+  }
+};
+
 type ApplicationErasureJob = {
   job_id: string;
   application_id: string;
@@ -4590,6 +4631,17 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         return updateApplicationJoiningInformation(request, env, applicationId);
       }
       return methodNotAllowed(['PUT']);
+    }
+
+    const profileRecoveryRoute = pathname.match(/^\/api\/admin\/profiles\/([^/]+)\/password-recovery$/);
+    if (profileRecoveryRoute) {
+      if (method !== 'POST') return methodNotAllowed(['POST']);
+      let profileId: string;
+      try { profileId = decodeURIComponent(profileRecoveryRoute[1]); } catch {
+        return errorResponse('Invalid profile ID.', 400);
+      }
+      if (!validId(profileId)) return errorResponse('Profile ID must be a valid UUID.', 400);
+      return sendProfilePasswordRecovery(request, env, profileId);
     }
 
     const idRoute = pathname.match(/^\/api\/admin\/(programs|announcements|reviews|faqs|media|applications|demo-class-requests|callbacks|profiles)\/([^/]+)$/);

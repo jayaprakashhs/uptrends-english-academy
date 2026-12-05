@@ -4,6 +4,41 @@ This guide details the complete database schema, Row-Level Security (RLS) polici
 
 ---
 
+## Password Recovery Configuration
+
+The application uses Supabase Auth for password recovery; it does not store or
+update passwords in `admin_profiles`. Self-service recovery is available to
+Staff, Admin, and Super Admin from the Admin Login page. An active Super Admin
+can also request a recovery email for a Staff or Admin account through the
+authenticated Worker API.
+
+The repository does not contain the project's current Supabase Auth URL
+Configuration, email template, or SMTP settings, so their deployed values
+cannot be verified here. Configure and verify them in the Supabase Dashboard:
+
+1. In **Authentication → URL Configuration**, set the **Site URL** to
+   `https://admin.uptrendsenglishacademy.in`.
+2. Add this exact **Redirect URL** to the allowed redirect URLs:
+   `https://admin.uptrendsenglishacademy.in/admin/reset-password`.
+   Do not add a wildcard or accept caller-provided redirect URLs. The
+   application always sends this fixed URL to Supabase Auth.
+3. In **Authentication → Email Templates → Reset Password**, retain Supabase's
+   confirmation link (`{{ .ConfirmationURL }}`) so Supabase verifies the
+   recovery token before redirecting to the password update page. Apply the
+   academy's approved name, logo, and colors where the template supports them.
+4. In **Authentication → SMTP Settings**, verify the project's configured
+   delivery provider, sender identity, and delivery status. Application
+   Resend settings do not configure Supabase Auth email delivery. Use the
+   academy-approved sender values already managed by the project; do not put
+   SMTP credentials in this repository or frontend environment.
+
+No database migration or new Worker secret is required. The management
+endpoint resolves the target Auth user's registered email from its linked
+`admin_profiles.id` using the Worker-only service credential, and verifies the
+requesting user's active Super Admin role server-side before sending recovery.
+
+---
+
 ## 1. Migration File
 
 The complete, self-contained migration script is located at:

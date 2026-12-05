@@ -21,7 +21,9 @@ test('only the exact admin hostname selects the admin experience', () => {
 test('admin portal routes resolve separately and unknown admin paths fail closed', () => {
   assert.equal(getAdminPageFromPath('/admin'), 'admin-portal');
   assert.equal(getAdminPageFromPath('/admin/dashboard'), 'admin-portal');
+  assert.equal(getAdminPageFromPath('/admin/reset-password'), 'password-reset');
   assert.equal(getAdminPageFromPath('/unknown'), 'admin-login');
   assert.equal(getAdminPathForPage('admin-login'), '/admin/login');
   assert.equal(getAdminPathForPage('admin-portal'), '/admin');
+  assert.equal(getAdminPathForPage('password-reset'), '/admin/reset-password');
 });

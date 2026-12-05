@@ -382,6 +382,9 @@ useEffect(() => {
   return () => URL.revokeObjectURL(officialGraphicPreviewUrl);
 }, [officialGraphicPreviewUrl]);
   const [adminProfiles, setAdminProfiles] = useState<AdminProfile[]>([]);
+  const [passwordRecoveryProfile, setPasswordRecoveryProfile] = useState<AdminProfile | null>(null);
+  const [passwordRecoverySubmitting, setPasswordRecoverySubmitting] = useState(false);
+  const passwordRecoverySubmittingRef = useRef(false);
   const [mediaForm, setMediaForm] = useState<Partial<MediaItem> & { media_file_base64?: string; media_file_mime?: string; cover_file_base64?: string; cover_file_mime?: string }>({
     media_type: 'photo',
     title: '',
@@ -1885,6 +1888,40 @@ const res = await fetchAdmin(url, {
       setActionMessage({ type: 'error', text: err.message });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSendProfilePasswordRecovery = async () => {
+    const target = passwordRecoveryProfile;
+    if (!target || passwordRecoverySubmittingRef.current) return;
+    if (!isSuperAdmin || (target.role !== 'staff' && target.role !== 'admin')) {
+      setActionMessage({ type: 'error', text: 'You are not authorized to send password recovery for this account.' });
+      setPasswordRecoveryProfile(null);
+      return;
+    }
+
+    passwordRecoverySubmittingRef.current = true;
+    setPasswordRecoverySubmitting(true);
+    setActionMessage(null);
+    try {
+      const result = await requestJson(`/api/admin/profiles/${encodeURIComponent(target.id)}/password-recovery`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      if (result?.success !== true) throw new Error('The password recovery request was not accepted.');
+      setActionMessage({
+        type: 'success',
+        text: `Password recovery email sent to the registered address for ${target.full_name}.`,
+      });
+      setPasswordRecoveryProfile(null);
+    } catch (error) {
+      setActionMessage({
+        type: 'error',
+        text: error instanceof Error ? `Password recovery email could not be sent: ${error.message}` : 'Password recovery email could not be sent.',
+      });
+    } finally {
+      passwordRecoverySubmittingRef.current = false;
+      setPasswordRecoverySubmitting(false);
     }
   };
 
@@ -4359,6 +4396,18 @@ const res = await fetchAdmin(url, {
                             >
                               {adm.is_active ? 'Suspend' : 'Activate'}
                             </button>
+                            {adm.role !== 'super_admin' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionMessage(null);
+                                  setPasswordRecoveryProfile(adm);
+                                }}
+                                className="rounded border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-800 transition-colors hover:bg-orange-100"
+                              >
+                                Reset Password
+                              </button>
+                            )}
                           </>
                         ) : (
                           <span className="text-[11px] font-semibold italic text-slate-400">Current Session</span>
@@ -4439,6 +4488,7 @@ const res = await fetchAdmin(url, {
                                   ]}
                                 />
                                 <button
+                                  type="button"
                                   onClick={() => handleUpdateAdminRole(adm.id, adm.role, !adm.is_active)}
                                   className={`px-2 py-1 rounded text-xs font-bold cursor-pointer ${
                                     adm.is_active
@@ -4448,6 +4498,18 @@ const res = await fetchAdmin(url, {
                                 >
                                   {adm.is_active ? 'Suspend' : 'Activate'}
                                 </button>
+                                {adm.role !== 'super_admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActionMessage(null);
+                                      setPasswordRecoveryProfile(adm);
+                                    }}
+                                    className="rounded border border-orange-200 bg-orange-50 px-2 py-1 text-xs font-bold text-orange-800 transition-colors hover:bg-orange-100"
+                                  >
+                                    Reset Password
+                                  </button>
+                                )}
                               </div>
                             )}
                             {adm.id === currentAdmin.id && (
@@ -4467,6 +4529,45 @@ const res = await fetchAdmin(url, {
                 </table>
                 </div>
               </div>
+
+              {passwordRecoveryProfile && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4">
+                  <section
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="password-recovery-dialog-title"
+                    className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+                  >
+                    <h2 id="password-recovery-dialog-title" className="text-lg font-extrabold text-slate-950">
+                      Reset Password
+                    </h2>
+                    <p className="mt-3 text-sm leading-relaxed text-slate-700">
+                      Send a password recovery email to the user
+                    </p>
+                    <p className="mt-2 break-all text-xs text-slate-500">
+                      {passwordRecoveryProfile.full_name} · {passwordRecoveryProfile.email}
+                    </p>
+                    <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                      <button
+                        type="button"
+                        disabled={passwordRecoverySubmitting}
+                        onClick={() => setPasswordRecoveryProfile(null)}
+                        className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={passwordRecoverySubmitting}
+                        onClick={() => void handleSendProfilePasswordRecovery()}
+                        className="rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-orange-500 disabled:cursor-wait disabled:opacity-50"
+                      >
+                        {passwordRecoverySubmitting ? 'Sending…' : 'Send password recovery'}
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              )}
             </div>
           )}
 
