@@ -2762,6 +2762,28 @@ const approveApplication = async (request: Request, env: Env): Promise<Response>
     issuance.snapshot === null) {
     return errorResponse('The official document snapshot returned incomplete application data.', 500);
   }
+  const { data: acceptedApplication, error: acceptanceError } = await auth.supabase
+    .from('applications')
+    .update({
+      status: 'Accepted',
+      approved_by_user_id: auth.profile.id,
+      approved_by_name: approverName || auth.profile.full_name || 'Authorized Staff',
+      approved_at: new Date().toISOString(),
+    })
+    .eq('id', applicationId)
+    .select('id,status')
+    .maybeSingle();
+  if (acceptanceError) {
+    console.error('Unable to persist the application approval status.', {
+      operation: 'applications.approve.status_update',
+      error_code: acceptanceError.code || 'database_query_failed',
+    });
+    return errorResponse('The application status could not be saved as Accepted; no Official PDF email was sent.', 500);
+  }
+  if (!acceptedApplication || acceptedApplication.status !== 'Accepted') {
+    return errorResponse('The application status could not be confirmed as Accepted; no Official PDF email was sent.', 409);
+  }
+
   const pdfBytes = await ensureIssuedOfficialPdf(
     auth.supabase,
     env,

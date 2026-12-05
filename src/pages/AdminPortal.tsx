@@ -1350,14 +1350,25 @@ const saveOfficialHeaderPhoto = async () => {
       if (data?.email_status !== 'Sent with official PDF attachment') {
         throw new Error(data?.error || 'The email provider did not confirm delivery.');
       }
+      if (data?.application_status !== 'Accepted') {
+        throw new Error('The application status could not be confirmed as Accepted.');
+      }
 
-      setActionMessage({
-        type: 'success',
-        text: 'Application approved and Official PDF email delivered successfully.',
-      });
+      setApplications((items) => items.map((application) => application.id === appId
+        ? { ...application, status: 'Accepted' }
+        : application));
       selectedApplicationIdRef.current = null;
       setSelectedApp(null);
-      await fetchAllData();
+      const applicationsRefreshed = await loadApplications();
+      setApplications((items) => items.map((application) => application.id === appId
+        ? { ...application, status: 'Accepted' }
+        : application));
+      setActionMessage({
+        type: applicationsRefreshed ? 'success' : 'warning',
+        text: applicationsRefreshed
+          ? 'Application approved and Official PDF email delivered successfully.'
+          : 'Application approved and Official PDF email delivered. The application list could not be refreshed, so its status was updated locally.',
+      });
     } catch (err: any) {
       setActionMessage({ type: 'error', text: err.message || 'Error approving application.' });
     } finally {

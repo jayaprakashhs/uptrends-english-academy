@@ -747,7 +747,10 @@ test('approval attaches and stores the PDF generated from the immutable issuance
       return Response.json([{ id: applicationId, status: 'Pending', email: student.email }]);
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
-      const updates = await request.json() as { joining_information: unknown };
+      const updates = await request.json() as { status?: string; joining_information?: unknown };
+      if (updates.status === 'Accepted') {
+        return Response.json({ id: applicationId, status: 'Accepted' });
+      }
       assert.deepEqual(updates.joining_information, snapshot.joining_information);
       return Response.json({
         id: applicationId,
@@ -935,15 +938,29 @@ test('all admin roles can approve once and send accepted Official PDFs for 10 an
       return Response.json(fixture ? [fixture.application] : []);
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
-      return Response.json({ id: applicationId, status: 'Pending', joining_information: joiningInformation });
+      const updates = await request.json() as { status?: string };
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      const fixture = fixtures.get(id);
+      assert.ok(fixture);
+      if (updates.status === 'Accepted') fixture.application.status = 'Accepted';
+      return Response.json({
+        id,
+        status: fixture.application.status,
+        joining_information: joiningInformation,
+      });
     }
     if (url.pathname.endsWith('/rpc/approve_application_with_official_snapshot')) {
       approvalRpcCalls += 1;
       const body = await request.json() as { p_application_id: string };
       const fixture = fixtures.get(body.p_application_id);
       assert.ok(fixture);
-      fixture.application.status = 'Accepted';
-      return Response.json(fixture.result);
+      return Response.json({
+        ...fixture.result,
+        application: {
+          ...fixture.result.application,
+          status: fixture.application.status,
+        },
+      });
     }
     if (url.pathname === '/rest/v1/official_document_issuances') {
       const id = url.searchParams.get('application_id')?.replace(/^eq\./, '') || '';
@@ -996,6 +1013,7 @@ test('all admin roles can approve once and send accepted Official PDFs for 10 an
       );
       assert.equal(response.status, 200);
       assert.equal((await response.json() as { email_status: string }).email_status, 'Sent with official PDF attachment');
+      assert.equal(fixture.application.status, 'Accepted');
 
       const acceptedClickCount = fixture.role === 'staff' ? 10 : fixture.role === 'admin' ? 100 : 1;
       const acceptedRequestIds: string[] = [];
@@ -1014,6 +1032,22 @@ test('all admin roles can approve once and send accepted Official PDFs for 10 an
         assert.equal(fixture.application.status, 'Accepted');
       }
 
+      const sendsBeforeReapproval = emailSendCount;
+      fixture.application.status = 'Pending';
+      const reapprovalRequestId = nextRequestId();
+      const reapproval = await handleApiRequest(
+        authorizedRequest('/api/approve-application', 'POST', {
+          application_id: fixture.application.id,
+          send_request_id: reapprovalRequestId,
+          joining_information: joiningInformation,
+        }),
+        env,
+      );
+      assert.equal(reapproval.status, 200);
+      assert.equal((await reapproval.json() as { application_status: string }).application_status, 'Accepted');
+      assert.equal(fixture.application.status, 'Accepted');
+      assert.equal(emailSendCount, sendsBeforeReapproval + 1);
+
       const sendsBeforeReplay = emailSendCount;
       const replay = await handleApiRequest(
         authorizedRequest('/api/approve-application', 'POST', {
@@ -1028,12 +1062,12 @@ test('all admin roles can approve once and send accepted Official PDFs for 10 an
     });
   }
 
-  assert.equal(approvalRpcCalls, 3);
+  assert.equal(approvalRpcCalls, 6);
   assert.equal(applicationInsertCount, 0);
-  assert.equal(emailSendCount, 114);
-  assert.equal(providerKeys.size, 114);
-  assert.equal(attemptRecords.size, 114);
-  assert.equal(attachmentContents.length, 114);
+  assert.equal(emailSendCount, 117);
+  assert.equal(providerKeys.size, 117);
+  assert.equal(attemptRecords.size, 117);
+  assert.equal(attachmentContents.length, 117);
   for (const content of attachmentContents) {
     assert.equal(Buffer.from(content, 'base64').subarray(0, 5).toString(), '%PDF-');
   }
@@ -1048,6 +1082,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   let deliveryStatus: 'Pending' | 'Failed' | 'Sent' | null = null;
   let emailAttempts = 0;
   let approvalCalls = 0;
+  let statusUpdateShouldFail = true;
   const resendPayloads: Record<string, unknown>[] = [];
   const attemptWrites: Array<{ method: string; body: Record<string, unknown> }> = [];
   const approvalAttempts = new Map<string, Record<string, unknown>>();
@@ -1185,9 +1220,17 @@ test('approval records a failed delivery without exposing an automatic retry end
       return new Response(null, { status: 204 });
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
+      const updates = await request.json() as { status?: string };
+      if (updates.status === 'Accepted') {
+        if (statusUpdateShouldFail) {
+          return Response.json({ message: 'Database status update failed.' }, { status: 500 });
+        }
+        application.status = 'Accepted';
+        return Response.json({ id: applicationId, status: 'Accepted' });
+      }
       return Response.json({
         id: applicationId,
-        status: 'Pending',
+        status: application.status,
         joining_information: snapshot.joining_information,
       });
     }
@@ -1204,6 +1247,12 @@ test('approval records a failed delivery without exposing an automatic retry end
       }),
       env,
     );
+
+    const failedStatusUpdate = await approvalRequest();
+    assert.equal(failedStatusUpdate.status, 500);
+    assert.match((await failedStatusUpdate.json() as { error: string }).error, /status could not be saved as Accepted/i);
+    assert.equal(emailAttempts, 0);
+    statusUpdateShouldFail = false;
 
     const firstApproval = await approvalRequest();
     assert.equal(firstApproval.status, 502);
