@@ -45,6 +45,34 @@ export const isValidJoiningDate = (value: string): boolean => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+export const formatJoiningDateForEmail = (value: string): string => {
+  if (!isValidJoiningDate(value)) return '';
+  const date = new Date(`${value}T00:00:00.000Z`);
+  const day = date.getUTCDate();
+  const suffix = day % 100 >= 11 && day % 100 <= 13
+    ? 'th'
+    : day % 10 === 1
+      ? 'st'
+      : day % 10 === 2
+        ? 'nd'
+        : day % 10 === 3
+          ? 'rd'
+          : 'th';
+  const month = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ][date.getUTCMonth()];
+  return `${day}${suffix} ${month} ${date.getUTCFullYear()}`;
+};
+
+export const formatJoiningClassScheduleForEmail = (value: string): string =>
+  JOINING_CLASS_SCHEDULES.includes(value as typeof JOINING_CLASS_SCHEDULES[number]) ? value : '';
+
+export const formatJoiningClassTimingsForEmail = (value: string): string =>
+  JOINING_CLASS_TIMINGS.includes(value as typeof JOINING_CLASS_TIMINGS[number])
+    ? value.replace(/\s*[–—-]\s*/, ' to ')
+    : '';
+
 export const getJoiningInformationErrors = (
   information: JoiningInformationSettings,
 ): Partial<Record<keyof JoiningInformationSettings, string>> => {

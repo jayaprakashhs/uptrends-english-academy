@@ -102,6 +102,33 @@ test('renders status indicators using the configured brand palette', () => {
   assert.match(rejected.html, /Rejected/);
 });
 
+test('renders saved joining information in its own section and omits unavailable values', () => {
+  const email = renderBrandedEmail({
+    title: 'Application Approved',
+    joiningInformation: {
+      joiningDate: '2026-10-22',
+      classTimings: '2:00 PM – 3:00 PM',
+      classSchedule: 'Monday to Friday',
+    },
+  });
+
+  assert.match(email.html, /Joining Information/);
+  assert.match(email.html, /Joining Date/);
+  assert.match(email.html, /22nd October 2026/);
+  assert.match(email.html, /Class Timing/);
+  assert.match(email.html, /2:00 PM to 3:00 PM/);
+  assert.match(email.html, /Class Days/);
+  assert.match(email.html, /Monday to Friday/);
+  assert.match(email.text, /Joining Information\nJoining Date: 22nd October 2026\nClass Timing: 2:00 PM to 3:00 PM\nClass Days: Monday to Friday/);
+
+  const partialEmail = renderBrandedEmail({
+    title: 'Application Approved',
+    joiningInformation: { joiningDate: '', classTimings: 'unavailable', classSchedule: '' },
+  });
+  assert.doesNotMatch(partialEmail.html, /Joining Information|unavailable/);
+  assert.doesNotMatch(partialEmail.text, /Joining Information|unavailable/);
+});
+
 test('escapes dynamic email content and emits a plain-text alternative', () => {
   const email = renderBrandedEmail({
     title: '<script>alert(1)</script>',

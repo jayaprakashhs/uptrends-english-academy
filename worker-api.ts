@@ -826,6 +826,11 @@ const buildApprovalEmail = (
     typeof student.student_id !== 'string' || !student.student_id.trim()) {
     return errorResponse('The saved official document snapshot is missing required approval email details.', 500);
   }
+  const savedJoiningInformation = snapshot.joining_information;
+  const joiningInformation = savedJoiningInformation && typeof savedJoiningInformation === 'object' &&
+    !Array.isArray(savedJoiningInformation)
+    ? savedJoiningInformation as Record<string, unknown>
+    : null;
 
   return {
     to: student.email,
@@ -844,6 +849,13 @@ const buildApprovalEmail = (
         { label: 'Student ID', value: student.student_id },
         { label: 'Program', value: student.program_name },
       ],
+      ...(joiningInformation ? {
+        joiningInformation: {
+          joiningDate: typeof joiningInformation.joiningDate === 'string' ? joiningInformation.joiningDate : '',
+          classSchedule: typeof joiningInformation.classSchedule === 'string' ? joiningInformation.classSchedule : '',
+          classTimings: typeof joiningInformation.classTimings === 'string' ? joiningInformation.classTimings : '',
+        },
+      } : {}),
     },
     attachments: [{
       filename: `Official_Document_${student.application_reference.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`,

@@ -1,3 +1,9 @@
+import {
+  formatJoiningClassScheduleForEmail,
+  formatJoiningClassTimingsForEmail,
+  formatJoiningDateForEmail,
+} from './joining-information';
+
 export interface EmailBranding {
   academyName?: unknown;
   logoUrl?: unknown;
@@ -26,11 +32,18 @@ export interface EmailDetail {
   value: string;
 }
 
+export interface EmailJoiningInformation {
+  joiningDate?: string;
+  classSchedule?: string;
+  classTimings?: string;
+}
+
 export interface EmailContent {
   title: string;
   greeting?: string;
   paragraphs?: string[];
   details?: EmailDetail[];
+  joiningInformation?: EmailJoiningInformation;
   status?: string;
   actionMessage?: string;
   referenceNumber?: string;
@@ -340,6 +353,28 @@ const renderDetails = (details?: EmailDetail[], branding: EmailBranding = {}): s
   }).join('')}</table>`;
 };
 
+const joiningInformationDetails = (information?: EmailJoiningInformation): EmailDetail[] => {
+  if (!information) return [];
+  return [
+    { label: 'Joining Date', value: formatJoiningDateForEmail(information.joiningDate || '') },
+    { label: 'Class Timing', value: formatJoiningClassTimingsForEmail(information.classTimings || '') },
+    { label: 'Class Days', value: formatJoiningClassScheduleForEmail(information.classSchedule || '') },
+  ].filter(({ value }) => value !== '');
+};
+
+const renderJoiningInformation = (
+  information?: EmailJoiningInformation,
+  branding: EmailBranding = {},
+): string => {
+  const rows = joiningInformationDetails(information);
+  if (!rows.length) return '';
+  const accent = emailTheme(branding).accent;
+  return `<p style="margin:3px 0 9px;color:${NAVY};font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:21px;font-weight:bold;">Joining Information</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px;border:1px solid #DCE7F4;border-radius:10px;border-collapse:separate;background-color:#ffffff;">${rows.map(({ label, value }, index) => {
+    const border = index < rows.length - 1 ? 'border-bottom:1px solid #E8EDF2;' : '';
+    return `<tr><td class="joining-label" valign="top" width="36%" style="width:36%;padding:11px 12px;${border}background-color:${LIGHT_BLUE};color:#475569;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:19px;letter-spacing:.2px;"><strong>${escapeHtml(label)}</strong></td><td class="joining-value" valign="top" style="padding:11px 14px;${border}color:${DARK_NAVY};font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;word-break:break-word;">${escapeHtml(value)}</td></tr>`;
+  }).join('')}</table>`;
+};
+
 const renderStatus = (status?: string, actionMessage?: string, branding: EmailBranding = {}): string => {
   const statusValue = plainString(status);
   const action = plainString(actionMessage);
@@ -378,6 +413,7 @@ const plainText = (content: EmailContent, academyName: string, branding: EmailBr
   const theme = emailTheme(branding);
   const paragraphs = (content.paragraphs || []).map(plainString).filter(Boolean);
   const details = content.details?.filter(({ label, value }) => plainString(label) && plainString(value)) || [];
+  const joiningDetails = joiningInformationDetails(content.joiningInformation);
   const copyright = theme.copyright
     .replace(/\{\{\s*year\s*\}\}/g, String(new Date().getFullYear()))
     .replace(/\{\{\s*academyName\s*\}\}/g, academyName);
@@ -390,6 +426,9 @@ const plainText = (content: EmailContent, academyName: string, branding: EmailBr
     ...(plainString(content.status) ? [`Current status: ${plainString(content.status)}`] : []),
     ...(plainString(content.actionMessage) ? [plainString(content.actionMessage)] : []),
     ...details.map(({ label, value }) => `${plainString(label)}: ${plainString(value)}`),
+    ...(joiningDetails.length
+      ? ['', 'Joining Information', ...joiningDetails.map(({ label, value }) => `${label}: ${value}`)]
+      : []),
     ...(content.button?.label && content.button.url ? [`${content.button.label}: ${content.button.url}`] : []),
     '',
     'Visit the academy: ' + theme.website,
@@ -426,8 +465,9 @@ export const renderBrandedEmail = (
   const bodyParagraphs = renderParagraphs(content);
   const reference = renderReference(content.referenceNumber, branding);
   const details = renderDetails(content.details, branding);
+  const joiningInformation = renderJoiningInformation(content.joiningInformation, branding);
   const status = renderStatus(content.status, content.actionMessage, branding);
   const button = renderButton(content.button);
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><style>@media only screen and (max-width:620px){.email-outer{padding:10px 5px!important}.email-card{border-radius:10px!important}.email-content{padding:22px 18px 20px!important}.hero-copy,.hero-image-cell{display:block!important;width:100%!important;box-sizing:border-box!important}.hero-copy{padding:22px 20px 12px!important}.hero-image-cell{padding:4px 18px 18px!important;text-align:center!important}.hero-image{width:100%!important;max-width:340px!important;margin:0 auto!important}.detail-label,.detail-value{display:block!important;width:auto!important;padding:8px 12px!important}.detail-label{border-bottom:0!important}.detail-value{padding-top:2px!important}.status-label,.status-action{display:block!important;width:100%!important;box-sizing:border-box!important}.status-action{border-top:1px solid ${theme.accent}!important;border-left:0!important}.footer-contact-cell{display:block!important;width:100%!important;text-align:center!important;box-sizing:border-box!important}}</style></head><body style="margin:0;padding:0;background-color:${LIGHT_BLUE_GREY};"><div style="display:none;font-size:1px;color:${LIGHT_BLUE_GREY};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">${escapeHtml((content.paragraphs || []).map(plainString).find(Boolean) || plainString(content.title))}&nbsp;&#847;&nbsp;&#847;&nbsp;&#847;</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="${LIGHT_BLUE_GREY}" style="width:100%;background-color:${LIGHT_BLUE_GREY};"><tr><td class="email-outer" align="center" style="padding:22px 12px;"><table class="email-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:620px;border:1px solid #DCE7F4;background-color:#FFFFFF;"><tr><td style="padding:0;">${header}</td></tr><tr><td style="padding:0;">${hero}</td></tr><tr><td class="email-content" bgcolor="#FFFFFF" style="padding:24px 32px 25px;background-color:#FFFFFF;font-family:Arial,Helvetica,sans-serif;">${bodyParagraphs}${reference}${details}${status}${button}<p style="margin:22px 0 0;padding-top:15px;border-top:1px solid #E8EDF2;color:${BODY_TEXT};font-size:14px;line-height:22px;">Warm regards,<br><strong style="color:${DARK_NAVY};">${brandName}</strong></p></td></tr><tr><td style="padding:0;">${renderFooter(academyName, branding)}</td></tr></table></td></tr></table></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><style>@media only screen and (max-width:620px){.email-outer{padding:10px 5px!important}.email-card{border-radius:10px!important}.email-content{padding:22px 18px 20px!important}.hero-copy,.hero-image-cell{display:block!important;width:100%!important;box-sizing:border-box!important}.hero-copy{padding:22px 20px 12px!important}.hero-image-cell{padding:4px 18px 18px!important;text-align:center!important}.hero-image{width:100%!important;max-width:340px!important;margin:0 auto!important}.detail-label,.detail-value,.joining-label,.joining-value{display:block!important;width:auto!important;padding:8px 12px!important}.detail-label,.joining-label{border-bottom:0!important}.detail-value,.joining-value{padding-top:2px!important}.status-label,.status-action{display:block!important;width:100%!important;box-sizing:border-box!important}.status-action{border-top:1px solid ${theme.accent}!important;border-left:0!important}.footer-contact-cell{display:block!important;width:100%!important;text-align:center!important;box-sizing:border-box!important}}</style></head><body style="margin:0;padding:0;background-color:${LIGHT_BLUE_GREY};"><div style="display:none;font-size:1px;color:${LIGHT_BLUE_GREY};line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">${escapeHtml((content.paragraphs || []).map(plainString).find(Boolean) || plainString(content.title))}&nbsp;&#847;&nbsp;&#847;&nbsp;&#847;</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="${LIGHT_BLUE_GREY}" style="width:100%;background-color:${LIGHT_BLUE_GREY};"><tr><td class="email-outer" align="center" style="padding:22px 12px;"><table class="email-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:620px;border:1px solid #DCE7F4;background-color:#FFFFFF;"><tr><td style="padding:0;">${header}</td></tr><tr><td style="padding:0;">${hero}</td></tr><tr><td class="email-content" bgcolor="#FFFFFF" style="padding:24px 32px 25px;background-color:#FFFFFF;font-family:Arial,Helvetica,sans-serif;">${bodyParagraphs}${reference}${details}${joiningInformation}${status}${button}<p style="margin:22px 0 0;padding-top:15px;border-top:1px solid #E8EDF2;color:${BODY_TEXT};font-size:14px;line-height:22px;">Warm regards,<br><strong style="color:${DARK_NAVY};">${brandName}</strong></p></td></tr><tr><td style="padding:0;">${renderFooter(academyName, branding)}</td></tr></table></td></tr></table></body></html>`;
   return { html, text: plainText(content, academyName, branding) };
 };

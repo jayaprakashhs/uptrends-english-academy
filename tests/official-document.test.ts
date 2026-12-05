@@ -812,6 +812,13 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.equal(attemptWrites[1].body.result, 'success');
   const emailPayload = emailPayloads[0];
   assert.ok(emailPayload);
+  assert.match(String(emailPayload.html), /Joining Information/);
+  assert.match(String(emailPayload.html), /1st February 2026/);
+  assert.match(String(emailPayload.html), /8:00 AM to 9:00 AM/);
+  assert.match(String(emailPayload.html), /Monday to Saturday/);
+  assert.match(String(emailPayload.text), /Joining Date: 1st February 2026/);
+  assert.match(String(emailPayload.text), /Class Timing: 8:00 AM to 9:00 AM/);
+  assert.match(String(emailPayload.text), /Class Days: Monday to Saturday/);
   const attachments = emailPayload.attachments as Array<{ filename: string; content: string }>;
   assert.equal(attachments.length, 1);
   assert.match(attachments[0].filename, /UEA-APP-2026-0001/);

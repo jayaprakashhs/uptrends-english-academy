@@ -5,6 +5,9 @@ import {
   DEFAULT_JOINING_VENUE,
   JOINING_CLASS_SCHEDULES,
   JOINING_CLASS_TIMINGS,
+  formatJoiningClassScheduleForEmail,
+  formatJoiningClassTimingsForEmail,
+  formatJoiningDateForEmail,
   getJoiningInformationErrors,
   isValidJoiningDate,
   isValidJoiningInformation,
@@ -39,6 +42,30 @@ test('joining date uses a valid ISO calendar date', () => {
   assert.equal(isValidJoiningDate('2026-11-04'), true);
   assert.equal(isValidJoiningDate('2026-02-29'), false);
   assert.equal(isValidJoiningDate('04/11/2026'), false);
+});
+
+test('formats saved joining dates as ordinal dates and rejects unavailable dates', () => {
+  const cases = [
+    ['2026-10-01', '1st October 2026'],
+    ['2026-10-02', '2nd October 2026'],
+    ['2026-10-03', '3rd October 2026'],
+    ['2026-10-11', '11th October 2026'],
+    ['2026-10-12', '12th October 2026'],
+    ['2026-10-13', '13th October 2026'],
+    ['2026-10-22', '22nd October 2026'],
+  ];
+  for (const [date, formatted] of cases) assert.equal(formatJoiningDateForEmail(date), formatted);
+  assert.equal(formatJoiningDateForEmail(''), '');
+  assert.equal(formatJoiningDateForEmail('2026-02-29'), '');
+});
+
+test('formats only saved class schedules and timings for email display', () => {
+  assert.equal(formatJoiningClassScheduleForEmail('Monday to Friday'), 'Monday to Friday');
+  assert.equal(formatJoiningClassScheduleForEmail(''), '');
+  assert.equal(formatJoiningClassScheduleForEmail('Every weekday'), '');
+  assert.equal(formatJoiningClassTimingsForEmail('2:00 PM – 3:00 PM'), '2:00 PM to 3:00 PM');
+  assert.equal(formatJoiningClassTimingsForEmail(''), '');
+  assert.equal(formatJoiningClassTimingsForEmail('2:00 PM'), '');
 });
 
 test('approval requires a valid date, exact dropdown choices, and final venue', () => {
