@@ -304,6 +304,8 @@ test('official PDFs open without encryption and preserve pages and watermark', a
   const watermarkResources = readablePdf.getPages()[0]?.node.Resources();
   const watermarkObjects = watermarkResources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
 
+  assert.equal(originalPdf.isEncrypted, false, 'official PDFs must not be encrypted');
+  assert.equal(readablePdf.isEncrypted, false, 'students must be able to open the PDF without a password');
   assert.equal(readablePdf.getPageCount(), originalPdf.getPageCount());
   assert.ok(readablePdf.getPageCount() > 1);
   assert.ok((watermarkObjects?.asMap().size || 0) > 0);
