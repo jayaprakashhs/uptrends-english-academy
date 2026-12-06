@@ -324,6 +324,44 @@ test('branding updates store uploaded image files and persist mapped theme color
   }
 });
 
+test('public and admin hosts serve the currently saved Official Admission PDF watermark as their favicon', async () => {
+  const originalFetch = globalThis.fetch;
+  const applicationMedia = mockR2Bucket();
+  const logoKey = 'official-document-assets/00000000-0000-4000-8000-000000000001.png';
+  const logoBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  await applicationMedia.binding.put(logoKey, logoBytes, {
+    httpMetadata: { contentType: 'image/png' },
+  });
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.hostname !== 'project.example') throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
+    if (url.pathname === '/rest/v1/official_document_settings') {
+      return Response.json([{ document_data: { logoObjectKey: logoKey } }]);
+    }
+    throw new Error(`Unexpected Supabase request: ${url.pathname}`);
+  };
+
+  try {
+    for (const host of ['uptrendsenglishacademy.in', 'admin.uptrendsenglishacademy.in']) {
+      const response = await worker.fetch(
+        new Request(`https://${host}/api/site-favicon`),
+        {
+          SUPABASE_URL: 'https://project.example',
+          SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+          APPLICATION_MEDIA: applicationMedia.binding,
+        },
+      );
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('Content-Type'), 'image/png');
+      assert.equal(response.headers.get('Cache-Control'), 'no-store');
+      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), logoBytes);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('branding API enforces the 3 MB limit for logos and hero photos', async () => {
   const originalFetch = globalThis.fetch;
   const publicMedia = mockR2Bucket();

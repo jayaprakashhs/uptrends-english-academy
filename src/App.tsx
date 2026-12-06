@@ -276,15 +276,6 @@ export function App() {
     applyBrandColorPalette('emerald', branding.primary_green || branding.secondary_color);
     applyBrandColorPalette('green', branding.primary_green || branding.secondary_color);
 
-    if (branding.favicon_url) {
-      let link = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'shortcut icon';
-        document.head.appendChild(link);
-      }
-      link.href = branding.favicon_url;
-    }
   }, [branding]);
 
   const openCallbackModal = (progName?: string) => {

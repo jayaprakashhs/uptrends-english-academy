@@ -4170,7 +4170,7 @@ const res = await fetchAdmin(url, {
                   {isSuperAdmin && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5" aria-labelledby="logo-assets-heading">
                     <div className="mb-4 border-b border-slate-100 pb-3">
                       <h2 id="logo-assets-heading" className="text-sm font-bold text-[#0B1F4D]">Logo & Visual Brand Assets</h2>
-                      <p className="mt-1 text-[11px] text-slate-500">Upload the logos used in navigation, browser tabs, and the footer.</p>
+                      <p className="mt-1 text-[11px] text-slate-500">Manage navigation and footer logos. The browser-tab icon follows the Official Admission PDF watermark.</p>
                     </div>
                     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
@@ -4199,21 +4199,13 @@ const res = await fetchAdmin(url, {
                         />
                       </div>
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
-                        <label className="mb-1.5 block font-bold text-slate-700">Favicon</label>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,.ico,image/x-icon,image/vnd.microsoft.icon"
-                          onChange={(event) => handleBrandingFileChange('favicon_file_base64', event)}
-                          className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 text-[11px]"
+                        <label className="mb-1.5 block font-bold text-slate-700">Browser & Mobile Icon</label>
+                        <img
+                          src="/api/site-favicon"
+                          alt="Official Admission PDF watermark logo used as the site icon"
+                          className="mt-2 h-24 w-full rounded-lg border border-slate-200 bg-white p-2 object-contain"
                         />
-                        {(editingBranding.favicon_file_base64 || editingBranding.favicon_url) && (
-                          <img
-                            src={editingBranding.favicon_file_base64 || editingBranding.favicon_url}
-                            alt="Favicon preview"
-                            className="mt-2 h-24 w-full rounded-lg border border-slate-200 bg-white p-2 object-contain"
-                          />
-                        )}
-                        <p className="mt-1 text-[10px] text-slate-500">ICO, PNG, JPEG, or WebP; maximum 1 MB.</p>
+                        <p className="mt-1 text-[10px] text-slate-500">Automatically synchronized with the currently saved Official Admission PDF watermark logo.</p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                         <label className="mb-1.5 block font-bold text-slate-700">Footer Logo</label>

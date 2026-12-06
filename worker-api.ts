@@ -1140,6 +1140,32 @@ const loadOfficialDocumentSettings = async (
   return settings;
 };
 
+const getSiteFavicon = async (env: Env): Promise<Response> => {
+  const supabase = getSupabaseClient(env, true, 'site_favicon.read');
+  if (!supabase) return errorResponse('The academy favicon is currently unavailable.', 503);
+  const settings = await loadOfficialDocumentSettings(supabase);
+  if (isResponse(settings)) return settings;
+  if (!settings.logoObjectKey) {
+    return errorResponse('The Official Admission PDF watermark logo is not configured.', 404);
+  }
+
+  const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
+  if (isResponse(logo)) return logo;
+  if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
+    return errorResponse('The configured Official Admission PDF watermark cannot be used as a favicon.', 503);
+  }
+
+  const buffer = new ArrayBuffer(logo.bytes.byteLength);
+  new Uint8Array(buffer).set(logo.bytes);
+  return new Response(buffer, {
+    headers: {
+      'Content-Type': logo.mime,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+};
+
 const courseFromSnapshot = (snapshot: Record<string, any>): OfficialCourse | null => {
   const program = snapshot.program;
   if (!program || typeof program !== 'object' || !String(program.name || '').trim()) return null;
@@ -4476,6 +4502,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       if (requestOrigin !== new URL(request.url).origin) {
         return errorResponse('Cross-origin API requests are not allowed.', 403);
       }
+    }
+
+    if (pathname === '/api/site-favicon') {
+      if (method === 'GET') return getSiteFavicon(env);
+      return methodNotAllowed(['GET']);
     }
 
     if (pathname === '/api/system-status' && method === 'GET') {

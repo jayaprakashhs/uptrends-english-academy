@@ -1653,6 +1653,7 @@ app.all(
     '/api/admin/email-settings/header-photo',
     '/api/admin/about-us/assets',
     '/api/about-us/assets',
+    '/api/site-favicon',
   ],
   dispatchWorkerApi,
 );
