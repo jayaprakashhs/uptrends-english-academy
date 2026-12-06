@@ -418,27 +418,21 @@ export const AboutUsManagement: React.FC<{ currentAdmin: AdminProfile }> = ({ cu
   };
 
   const deleteInstructor = async (instructor: ManagedInstructor) => {
-    if (!supabase) {
-      setInstructorMessage({ type: 'error', text: 'Supabase is not configured.' });
-      return;
-    }
-    if (!window.confirm(`Delete ${instructor.full_name}'s instructor profile? This cannot be undone.`)) return;
+    if (!window.confirm(`Permanently delete ${instructor.full_name}'s instructor profile and exclusively associated photo? This action cannot be undone.`)) return;
     setInstructorMessage(null);
-    const { error } = await supabase.from('team_members').delete().eq('id', instructor.id);
-    if (error) {
-      setInstructorMessage({ type: 'error', text: `Unable to delete instructor: ${error.message}` });
-      return;
-    }
-
-    setInstructors((current) => current.filter((item) => item.id !== instructor.id));
-    setInstructorMessage({ type: 'success', text: 'Instructor profile deleted.' });
-    if (instructorDraft.id === instructor.id) resetInstructorEditor();
-    if (instructor.photo_object_key) {
-      try {
-        await removeStoredImage(instructor.photo_object_key);
-      } catch (cleanupError) {
-        setInstructorMessage({ type: 'warning', text: `${errorMessage(cleanupError)} The instructor was deleted, but the photo remains in R2.` });
+    try {
+      const response = await adminAssetRequest(`/api/admin/team-members/${encodeURIComponent(instructor.id)}`, {
+        method: 'DELETE',
+      });
+      const result = await response.json() as { success?: boolean; error?: string; storage_error?: string };
+      if (!response.ok || !result.success) {
+        throw new Error(result.storage_error || result.error || 'Unable to permanently delete instructor.');
       }
+      setInstructors((current) => current.filter((item) => item.id !== instructor.id));
+      setInstructorMessage({ type: 'success', text: 'Instructor profile permanently deleted.' });
+      if (instructorDraft.id === instructor.id) resetInstructorEditor();
+    } catch (deleteError) {
+      setInstructorMessage({ type: 'error', text: errorMessage(deleteError) });
     }
   };
 

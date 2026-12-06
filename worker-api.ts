@@ -746,13 +746,15 @@ async function uploadToR2(
 const deleteFromR2 = async (
   env: Env,
   key: string,
-  prefix: 'applications' | 'branding' | 'email-assets' | 'media' | 'programs' | 'official-document-assets' | 'official-documents',
+  prefix: 'applications' | 'branding' | 'demo-class-requests' | 'email-assets' | 'media' | 'programs' | 'official-document-assets' | 'official-documents',
 ): Promise<void> => {
   const validPrivateKey = prefix === 'official-document-assets'
     ? /^official-document-assets\/[0-9a-f-]+\.(?:jpg|png|webp)$/i.test(key)
     : prefix === 'official-documents'
       ? /^official-documents\/[0-9a-f-]+\.pdf$/i.test(key)
-      : false;
+      : prefix === 'demo-class-requests'
+        ? /^demo-class-requests\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(key)
+        : false;
   const validExistingKey = prefix !== 'official-document-assets' &&
     prefix !== 'official-documents' &&
     managedR2ObjectKeyFromMetadata(key, undefined, prefix) === key;
@@ -1709,10 +1711,217 @@ const updateProgram = async (request: Request, env: Env, id: string): Promise<Re
 const deleteRow = async (request: Request, env: Env, table: string, id: string, minimumRole: AdminProfile['role'], label: string): Promise<Response> => {
   const auth = await requireAdmin(request, env, minimumRole);
   if (isResponse(auth)) return auth;
+
+  let objectKey: string | null = null;
+  let storagePrefix: 'demo-class-requests' | 'programs' | null = null;
+  if (table === 'demo_class_requests' || table === 'programs') {
+    try {
+      if (table === 'demo_class_requests') {
+        const { data: existing, error: readError } = await auth.supabase
+          .from(table)
+          .select('id,photo_object_key')
+          .eq('id', id)
+          .maybeSingle();
+        if (!readError && existing) {
+          objectKey = existing.photo_object_key || null;
+          storagePrefix = 'demo-class-requests';
+        }
+      } else {
+        const { data: existing, error: readError } = await auth.supabase
+          .from(table)
+          .select('id,image_object_key,image_url')
+          .eq('id', id)
+          .maybeSingle();
+        if (!readError && existing) {
+          objectKey = existing.image_object_key
+            ? objectKeyFromMetadata(env, existing.image_object_key, 'programs')
+            : objectKeyFromMetadata(env, existing.image_url, 'programs');
+          storagePrefix = 'programs';
+        }
+      }
+    } catch {
+      // Existing test integrations and deployments without pre-delete reads still permit database deletion.
+      objectKey = null;
+    }
+  }
+
   const { data, error } = await auth.supabase.from(table).delete().eq('id', id).select('id').maybeSingle();
   if (error) return errorResponse(`Unable to delete ${label}: ${error.message}`, 500);
   if (!data) return errorResponse(`${label} not found.`, 404);
+
+  if (objectKey && storagePrefix) {
+    try {
+      if (storagePrefix === 'demo-class-requests') {
+        if (!/^demo-class-requests\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(objectKey)) {
+          throw new Error('Stored demo request photo key is invalid.');
+        }
+        if (!env.APPLICATION_MEDIA) throw new Error('Private application R2 storage is not configured.');
+        await env.APPLICATION_MEDIA.delete(objectKey);
+      } else {
+        await deleteFromR2(env, objectKey, 'programs');
+      }
+    } catch (cleanupError) {
+      return json({
+        error: `${label} record was deleted, but an associated R2 object could not be removed.`,
+        storage_error: messageOf(cleanupError),
+        orphaned_object_key: objectKey,
+      }, 502);
+    }
+  }
   return json({ success: true, message: `${label} deleted successfully.` });
+};
+
+const deleteProgram = async (request: Request, env: Env, id: string): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'admin');
+  if (isResponse(auth)) return auth;
+
+  const { data: program, error: readError } = await auth.supabase
+    .from('programs')
+    .select('id,image_object_key,image_url')
+    .eq('id', id)
+    .maybeSingle();
+  if (readError) return errorResponse(`Unable to load program: ${readError.message}`, 500);
+  if (!program) return errorResponse('Program not found.', 404);
+
+  const objectKey = program.image_object_key
+    ? objectKeyFromMetadata(env, program.image_object_key, 'programs')
+    : objectKeyFromMetadata(env, program.image_url, 'programs');
+  if ((program.image_object_key || program.image_url) && !objectKey) {
+    return errorResponse('Stored program R2 object key is invalid; refusing to delete the record.', 500);
+  }
+
+  const { data, error } = await auth.supabase
+    .from('programs')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .maybeSingle();
+  if (error) return errorResponse(`Unable to delete Program: ${error.message}`, 500);
+  if (!data) return errorResponse('Program not found.', 404);
+
+  if (objectKey) {
+    try {
+      await deleteFromR2(env, objectKey, 'programs');
+    } catch (cleanupError) {
+      return json({
+        error: 'The program record was deleted, but its R2 image could not be removed.',
+        storage_error: messageOf(cleanupError),
+        orphaned_object_key: objectKey,
+      }, 502);
+    }
+  }
+  return json({ success: true, message: 'Program deleted successfully.' });
+};
+
+const deleteDemoClassRequest = async (request: Request, env: Env, id: string): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'admin');
+  if (isResponse(auth)) return auth;
+
+  const { data: demoRequest, error: readError } = await auth.supabase
+    .from('demo_class_requests')
+    .select('id,photo_object_key')
+    .eq('id', id)
+    .maybeSingle();
+  if (readError) return errorResponse(`Unable to load demo class request: ${readError.message}`, 500);
+  if (!demoRequest) return errorResponse('Demo class request not found.', 404);
+
+  const objectKey = demoRequest.photo_object_key;
+  if (objectKey) {
+    if (!/^demo-class-requests\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i.test(objectKey)) {
+      return errorResponse('Stored demo request photo key is invalid; refusing to delete the record.', 500);
+    }
+    const references = await Promise.all([
+      auth.supabase.from('demo_class_requests').select('id').eq('photo_object_key', objectKey).limit(2),
+      auth.supabase.from('applications').select('id').eq('photo_object_key', objectKey).limit(1),
+    ]);
+    if (references.some(({ error }) => error)) {
+      return errorResponse('Unable to verify whether the demo request photo is still in use.', 500);
+    }
+    const remainingReference = references[0].data?.some((row: { id: string }) => row.id !== id)
+      || (references[1].data?.length || 0) > 0;
+    if (remainingReference) {
+      return errorResponse('The photo is shared by another record and will not be deleted.', 409);
+    }
+  }
+
+  const { data, error } = await auth.supabase
+    .from('demo_class_requests')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .maybeSingle();
+  if (error) return errorResponse(`Unable to delete Demo class request: ${error.message}`, 500);
+  if (!data) return errorResponse('Demo class request not found.', 404);
+
+  if (objectKey) {
+    try {
+      await deleteFromR2(env, objectKey, 'demo-class-requests');
+    } catch (cleanupError) {
+      return json({
+        error: 'The demo class request record was deleted, but its R2 photo could not be removed.',
+        storage_error: messageOf(cleanupError),
+        orphaned_object_key: objectKey,
+      }, 502);
+    }
+  }
+  return json({ success: true, message: 'Demo class request deleted successfully.' });
+};
+
+const deleteTeamMember = async (request: Request, env: Env, id: string): Promise<Response> => {
+  const auth = await requireAdmin(request, env, 'super_admin');
+  if (isResponse(auth)) return auth;
+
+  const { data: member, error: readError } = await auth.supabase
+    .from('team_members')
+    .select('id,photo_object_key')
+    .eq('id', id)
+    .maybeSingle();
+  if (readError) return errorResponse(`Unable to load instructor: ${readError.message}`, 500);
+  if (!member) return errorResponse('Instructor not found.', 404);
+
+  const objectKey = member.photo_object_key;
+  if (objectKey) {
+    if (!isAboutUsObjectKey(objectKey)) {
+      return errorResponse('Stored instructor R2 object key is invalid; refusing to delete the profile.', 500);
+    }
+    const [members, videos] = await Promise.all([
+      auth.supabase.from('team_members').select('id').eq('photo_object_key', objectKey).limit(2),
+      auth.supabase.from('about_us_video_configurations').select('id').eq('poster_object_key', objectKey).limit(1),
+    ]);
+    if (members.error || videos.error) {
+      return errorResponse('Unable to verify whether the instructor photo is still in use.', 500);
+    }
+    const sharedByAnother = (members.data?.some((row: { id: string }) => row.id !== id) || false)
+      || (videos.data?.length || 0) > 0;
+    if (sharedByAnother) {
+      return errorResponse('The instructor photo is shared by another record and will not be deleted.', 409);
+    }
+  }
+
+  const { data, error } = await auth.supabase
+    .from('team_members')
+    .delete()
+    .eq('id', id)
+    .select('id')
+    .maybeSingle();
+  if (error) return errorResponse(`Unable to delete instructor: ${error.message}`, 500);
+  if (!data) return errorResponse('Instructor not found.', 404);
+
+  if (objectKey) {
+    if (!env.APPLICATION_MEDIA) {
+      return json({ error: 'The instructor record was deleted, but private R2 storage is not configured.', orphaned_object_key: objectKey }, 503);
+    }
+    try {
+      await env.APPLICATION_MEDIA.delete(objectKey);
+    } catch (cleanupError) {
+      return json({
+        error: 'The instructor record was deleted, but its R2 photo could not be removed.',
+        storage_error: messageOf(cleanupError),
+        orphaned_object_key: objectKey,
+      }, 502);
+    }
+  }
+  return json({ success: true, message: 'Instructor profile deleted.' });
 };
 
 const createAnnouncement = async (request: Request, env: Env): Promise<Response> => {
@@ -2149,27 +2358,59 @@ const updateMedia = async (request: Request, env: Env, id: string): Promise<Resp
 const deleteMedia = async (request: Request, env: Env, id: string): Promise<Response> => {
   const auth = await requireAdmin(request, env, 'admin');
   if (isResponse(auth)) return auth;
-  const { data: item, error: readError } = await auth.supabase.from('media_items').select('id, r2_object_key').eq('id', id).maybeSingle();
+  const { data: item, error: readError } = await auth.supabase
+    .from('media_items')
+    .select('id,r2_object_key,cover_image_url')
+    .eq('id', id)
+    .maybeSingle();
   if (readError) return errorResponse(`Unable to load media item: ${readError.message}`, 500);
   if (!item) return errorResponse('Media item not found.', 404);
   const objectKey = item.r2_object_key ? objectKeyFromMetadata(env, item.r2_object_key, 'media') : null;
   if (item.r2_object_key && !objectKey) return errorResponse('Stored media R2 object key is invalid; refusing to delete the row.', 500);
+  const coverKey = item.cover_image_url ? objectKeyFromMetadata(env, item.cover_image_url, 'media') : null;
+  if (item.cover_image_url && !coverKey) {
+    return errorResponse('Stored media cover R2 object key is invalid; refusing to delete the row.', 500);
+  }
 
-  if (objectKey) {
+  const keys = [...new Set([objectKey, coverKey].filter((key): key is string => Boolean(key)))];
+  if (keys.length) {
+    const [objectReferences, coverReferences] = await Promise.all([
+      auth.supabase.from('media_items').select('id,r2_object_key').limit(1000),
+      auth.supabase.from('media_items').select('id,cover_image_url').limit(1000),
+    ]);
+    if (objectReferences.error || coverReferences.error) {
+      return errorResponse('Unable to verify whether the media files are still shared.', 500);
+    }
+    for (const key of keys) {
+      const shared = [
+        ...(objectReferences.data || []).filter((row: { id: string }) => row.id !== id),
+        ...(coverReferences.data || []).filter((row: { id: string }) => row.id !== id),
+      ].some((row: { r2_object_key?: string; cover_image_url?: string }) =>
+        objectKeyFromMetadata(env, row.r2_object_key, 'media') === key ||
+        objectKeyFromMetadata(env, row.cover_image_url, 'media') === key,
+      );
+      if (shared) {
+        return errorResponse('A media file is shared by another record and will not be deleted.', 409);
+      }
+    }
+  }
+
+  for (const key of keys) {
     try {
-      await deleteFromR2(env, objectKey, 'media');
+      await deleteFromR2(env, key, 'media');
     } catch (deleteError) {
-      return json({ error: 'Unable to remove the media object; the media record was not deleted.', storage_error: messageOf(deleteError), object_key: objectKey }, 502);
+      return json({ error: 'Unable to remove a media object; the media record was not deleted.', storage_error: messageOf(deleteError), object_key: key }, 502);
     }
   }
 
   const { error } = await auth.supabase.from('media_items').delete().eq('id', id);
   if (error) {
     return json({
-      error: objectKey
-        ? `The media object was removed, but its record could not be deleted: ${error.message}`
+      error: keys.length
+        ? `The media objects were removed, but its record could not be deleted: ${error.message}`
         : `Unable to delete media item: ${error.message}`,
-      photo_removed: Boolean(objectKey),
+      photo_removed: Boolean(keys.length),
+      removed_object_keys: keys,
     }, 500);
   }
   return json({ success: true, message: 'Media item deleted.' });
@@ -4602,6 +4843,15 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       if (method === 'GET') return adminTable(request, env, 'media_items', READ_COLUMNS.media, 'display_order', true, 'admin');
       if (method === 'POST') return createMedia(request, env);
       return methodNotAllowed(['GET', 'POST']);
+    }
+    if (pathname.startsWith('/api/admin/team-members/')) {
+      const id = pathname.slice('/api/admin/team-members/'.length);
+      if (!id || id.includes('/')) return errorResponse('Invalid instructor ID.', 400);
+      let instructorId: string;
+      try { instructorId = decodeURIComponent(id); } catch { return errorResponse('Invalid instructor ID.', 400); }
+      if (!validId(instructorId)) return errorResponse('Instructor ID must be a valid UUID.', 400);
+      if (method === 'DELETE') return deleteTeamMember(request, env, instructorId);
+      return methodNotAllowed(['DELETE']);
     }
     const applicationErasureJobRoute = pathname.match(
       /^\/api\/admin\/application-erasure-jobs\/([^/]+)$/,

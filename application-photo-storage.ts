@@ -23,7 +23,7 @@ export const legacyUploadFilenameFromMetadata = (value: unknown): string | null 
 export const managedR2ObjectKeyFromMetadata = (
   value: unknown,
   publicUrl: string | undefined,
-  expectedPrefix: 'applications' | 'branding' | 'email-assets' | 'media' | 'programs',
+  expectedPrefix: 'applications' | 'branding' | 'demo-class-requests' | 'email-assets' | 'media' | 'programs',
 ): string | null => {
   if (typeof value !== 'string' || !value) return null;
   const normalizedPublicUrl = publicUrl?.replace(/\/+$/, '');

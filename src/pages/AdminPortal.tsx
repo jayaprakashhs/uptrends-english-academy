@@ -1559,7 +1559,7 @@ const saveOfficialHeaderPhoto = async () => {
   };
 
   const handleDeleteCallback = async (callback: CallbackRequest) => {
-    if (!confirm('Are you sure you want to delete this callback request? This action cannot be undone.')) return;
+    if (!confirm(`Permanently delete the callback request from ${callback.full_name}? The request, internal notes, and contact registry entries will be permanently deleted. This action cannot be undone.`)) return;
     setLoading(true);
     setActionMessage(null);
     try {
@@ -1623,7 +1623,7 @@ const res = await fetchAdmin(url, {
 
   // Action: Delete Program
   const handleDeleteProgram = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this program?')) return;
+    if (!confirm('Permanently delete this program and its associated database information and uploaded photo? This action cannot be undone.')) return;
     setLoading(true);
     try {
       const res = await fetchAdmin(`/api/admin/programs/${id}`, {
@@ -1676,7 +1676,7 @@ const res = await fetchAdmin(url, {
 
   // Action: Delete Announcement
   const handleDeleteAnnouncement = async (id: string) => {
-    if (!confirm('Delete this announcement?')) return;
+    if (!confirm('Permanently delete this announcement? This action cannot be undone.')) return;
     setLoading(true);
     try {
       const res = await fetchAdmin(`/api/admin/announcements/${id}`, {
@@ -1742,7 +1742,7 @@ const res = await fetchAdmin(url, {
   };
 
   const handleDeleteFaq = async (faqId: string) => {
-    if (!confirm('Delete this FAQ? This cannot be undone.')) return;
+    if (!confirm('Permanently delete this FAQ and its database information? This action cannot be undone.')) return;
     setLoading(true);
     setActionMessage(null);
     try {
@@ -2099,7 +2099,7 @@ const res = await fetchAdmin(url, {
   };
 
   const handleDeleteMedia = async (itemId: string) => {
-    if (!confirm('Delete this media item? This cannot be undone.')) return;
+    if (!confirm('Permanently delete this media item, its database metadata, and exclusively associated uploaded photo or cover files? This action cannot be undone.')) return;
 
     setLoading(true);
     try {

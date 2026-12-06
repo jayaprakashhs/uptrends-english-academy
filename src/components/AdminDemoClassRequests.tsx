@@ -573,9 +573,9 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                 <Trash2 className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <h2 id="delete-demo-request-title" className="font-extrabold text-[#0B1F4D]">Delete demo request?</h2>
+                <h2 id="delete-demo-request-title" className="font-extrabold text-[#0B1F4D]">Permanently delete demo request?</h2>
                 <p id="delete-demo-request-description" className="mt-2 text-sm leading-relaxed text-slate-600">
-                  Are you sure you want to delete this demo class request? This action cannot be undone.
+                  This permanently deletes the request, internal notes, contact registry entries, and any exclusively associated photo. This action cannot be undone.
                 </p>
                 <p className="mt-2 text-sm font-bold text-slate-800">{requestToDelete.full_name}</p>
               </div>
