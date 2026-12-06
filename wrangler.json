@@ -3,9 +3,6 @@
   "name": "uptrends-english-academy",
   "main": "./worker.ts",
   "compatibility_date": "2026-10-24",
-  "limits": {
-    "cpu_ms": 10000
-  },
   "keep_vars": true,
   "assets": {
     "directory": "./dist",
