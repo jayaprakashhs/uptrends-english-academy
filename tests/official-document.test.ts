@@ -746,6 +746,63 @@ test('official PDF preview loads the latest saved terms and settings without que
   });
 });
 
+test('official PDF preview uses the currently saved branding favicon as its watermark', async () => {
+  const faviconKeys = [
+    'branding/11111111-1111-4111-8111-111111111111.png',
+    'branding/22222222-2222-4222-8222-222222222222.png',
+  ];
+  let currentFaviconIndex = 0;
+  const fetchedFaviconKeys: string[] = [];
+  const savedSettings = {
+    ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    layout: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.layout, showLogo: false },
+  };
+  const env = makeWorkerEnv({
+    CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+    PUBLIC_MEDIA: {
+      get: async (key: string) => {
+        fetchedFaviconKeys.push(key);
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(pngBytes);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'image/png' },
+        };
+      },
+      put: async () => undefined,
+      delete: async () => undefined,
+      list: async () => ({ objects: [] }),
+    },
+  });
+  await withAdminFetch('super_admin', async (_request, url) => {
+    if (url.pathname.endsWith('/official_document_settings')) {
+      return Response.json([{ document_data: savedSettings }]);
+    }
+    if (url.pathname.endsWith('/site_branding')) {
+      return Response.json([{
+        favicon_url: `https://media.example/${faviconKeys[currentFaviconIndex]}`,
+      }]);
+    }
+    throw new Error(`Unexpected Supabase request: ${url.pathname}`);
+  }, async () => {
+    for (let index = 0; index < faviconKeys.length; index += 1) {
+      currentFaviconIndex = index;
+      const response = await handleApiRequest(
+        authorizedRequest('/api/admin/official-document/preview', 'POST', {}),
+        env,
+      );
+      assert.equal(response.status, 200);
+      const pdf = await PDFDocument.load(new Uint8Array(await response.arrayBuffer()));
+      assert.ok(pdf.context.enumerateIndirectObjects().some(([, object]) => /\/ca\s+0\.1\b/.test(object.toString())));
+      assert.ok(pdf.getPages()[0]?.node.Resources());
+    }
+  });
+  assert.deepEqual(fetchedFaviconKeys, faviconKeys);
+});
+
 test('official PDF preview still generates when its saved logo asset is unavailable', async () => {
   const logoKey = 'official-document-assets/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.png';
   let r2Reads = 0;
@@ -832,6 +889,8 @@ test('official document email attempt migration stores per-attempt records for s
 
 test('approval attaches and stores the PDF generated from the immutable issuance snapshot', async () => {
   const uploaded: Array<{ key: string; bytes: Uint8Array; contentType?: string }> = [];
+  const faviconKey = 'branding/11111111-1111-4111-8111-111111111111.png';
+  const faviconReads: string[] = [];
   const emailPayloads: Record<string, unknown>[] = [];
   const notificationWrites: Record<string, unknown>[] = [];
   const attemptWrites: Array<{ method: string; body: Record<string, unknown> }> = [];
@@ -897,6 +956,24 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     },
   };
   const env = makeWorkerEnv({
+    CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+    PUBLIC_MEDIA: {
+      get: async (key: string) => {
+        faviconReads.push(key);
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(pngBytes);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'image/png' },
+        };
+      },
+      put: async () => undefined,
+      delete: async () => undefined,
+      list: async () => ({ objects: [] }),
+    },
     APPLICATION_MEDIA: {
       get: async (key: string) => key === photoKey
         ? {
@@ -928,6 +1005,9 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'GET') {
       return Response.json([{ id: applicationId, status: 'Pending', email: student.email }]);
+    }
+    if (url.pathname.endsWith('/site_branding')) {
+      return Response.json([{ favicon_url: `https://media.example/${faviconKey}` }]);
     }
     if (url.pathname === '/rest/v1/applications' && request.method === 'PATCH') {
       const updates = await request.json() as { status?: string; joining_information?: unknown };
@@ -988,6 +1068,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.equal(uploaded[0].key, `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`);
   assert.equal(uploaded[0].contentType, 'application/pdf');
   assert.equal(new TextDecoder().decode(uploaded[0].bytes.slice(0, 5)), '%PDF-');
+  assert.deepEqual(faviconReads, [faviconKey]);
   assert.equal(notificationWrites.length, 1);
   assert.equal(notificationWrites[0].status, 'Sent');
   assert.equal(attemptWrites.length, 2);
@@ -2463,8 +2544,8 @@ test('Admin Portal renders the role-gated Terms editor after PDF settings and lo
   const settingsLoaderStart = adminPortal.indexOf('const fetchOfficialDocumentSettings = async');
   const settingsLoaderEnd = adminPortal.indexOf('const saveOfficialDocumentSettings = async', settingsLoaderStart);
   const settingsLoader = adminPortal.slice(settingsLoaderStart, settingsLoaderEnd);
-  assert.match(settingsLoader, /typeof result\.has_logo === 'boolean'/);
   assert.match(settingsLoader, /typeof result\.has_graphic === 'boolean'/);
+  assert.doesNotMatch(settingsLoader, /has_logo|logo_file_base64/);
   assert.match(settingsLoader, /Promise\.allSettled/);
   assert.doesNotMatch(settingsLoader, /setOfficialTermsLoadError/);
   assert.doesNotMatch(adminPortal, /Saved official document asset status is missing or invalid/);

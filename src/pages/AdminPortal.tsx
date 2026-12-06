@@ -323,15 +323,10 @@ const [officialTermsPreviewOpen, setOfficialTermsPreviewOpen] = useState(false);
 const [officialPdfPreviewUrl, setOfficialPdfPreviewUrl] = useState<string | null>(null);
 const [officialPdfApplicationId, setOfficialPdfApplicationId] = useState('');
 const [officialDocumentVersions, setOfficialDocumentVersions] = useState<OfficialDocumentVersion[]>([]);
-const [pendingOfficialLogo, setPendingOfficialLogo] = useState<string | null>(null);
 const [pendingOfficialGraphic, setPendingOfficialGraphic] = useState<string | null>(null);
-const [officialLogoPreviewUrl, setOfficialLogoPreviewUrl] = useState<string | null>(null);
 const [officialGraphicPreviewUrl, setOfficialGraphicPreviewUrl] = useState<string | null>(null);
-const [officialLogoConfigured, setOfficialLogoConfigured] = useState(false);
-const [savedOfficialLogoConfigured, setSavedOfficialLogoConfigured] = useState(false);
 const [officialGraphicConfigured, setOfficialGraphicConfigured] = useState(false);
 const [savedOfficialGraphicConfigured, setSavedOfficialGraphicConfigured] = useState(false);
-const officialLogoFileInputRef = useRef<HTMLInputElement>(null);
 const officialGraphicFileInputRef = useRef<HTMLInputElement>(null);
 const isOfficialHeaderPhotoDirty = Boolean(pendingOfficialGraphic) ||
   savedOfficialGraphicConfigured !== officialGraphicConfigured;
@@ -373,10 +368,6 @@ useEffect(() => {
     URL.revokeObjectURL(officialPdfPreviewUrl);
   };
 }, [officialPdfPreviewUrl]);
-useEffect(() => {
-  if (!officialLogoPreviewUrl?.startsWith('blob:')) return;
-  return () => URL.revokeObjectURL(officialLogoPreviewUrl);
-}, [officialLogoPreviewUrl]);
 useEffect(() => {
   if (!officialGraphicPreviewUrl?.startsWith('blob:')) return;
   return () => URL.revokeObjectURL(officialGraphicPreviewUrl);
@@ -760,20 +751,19 @@ useEffect(() => {
 
   
   // Load official document settings and authenticated asset previews.
-  const loadOfficialAssetPreview = async (type: 'logo' | 'graphic', configured: boolean) => {
-  const setPreview = type === 'logo' ? setOfficialLogoPreviewUrl : setOfficialGraphicPreviewUrl;
+  const loadOfficialAssetPreview = async (configured: boolean) => {
   if (!configured) {
-    setPreview(null);
+    setOfficialGraphicPreviewUrl(null);
     return;
   }
-  const response = await fetchAdmin(`/api/admin/official-document/assets?type=${type}`, {
+  const response = await fetchAdmin('/api/admin/official-document/assets?type=graphic', {
     headers: getAuthHeaders(),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(data?.error || `Unable to load the saved PDF ${type}.`);
+    throw new Error(data?.error || 'Unable to load the saved PDF graphic.');
   }
-  setPreview(URL.createObjectURL(await response.blob()));
+  setOfficialGraphicPreviewUrl(URL.createObjectURL(await response.blob()));
 };
 
 const loadOfficialHeaderPhoto = async () => {
@@ -938,9 +928,6 @@ const fetchOfficialDocumentSettings = async () => {
       typography: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.typography, ...result.settings?.typography },
       layout: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.layout, ...result.settings?.layout },
     };
-    const hasLogo = typeof result.has_logo === 'boolean'
-      ? result.has_logo
-      : typeof settings.logoObjectKey === 'string' && settings.logoObjectKey.length > 0;
     const hasGraphic = typeof result.has_graphic === 'boolean'
       ? result.has_graphic
       : typeof settings.graphicObjectKey === 'string' && settings.graphicObjectKey.length > 0;
@@ -948,16 +935,10 @@ const fetchOfficialDocumentSettings = async () => {
     settings.graphicObjectKey = null;
     setOfficialDocumentSettings(settings);
     setSavedOfficialDocumentSettings(settings);
-    setOfficialLogoConfigured(hasLogo);
-    setSavedOfficialLogoConfigured(hasLogo);
     setOfficialGraphicConfigured(hasGraphic);
     setSavedOfficialGraphicConfigured(hasGraphic);
-    setPendingOfficialLogo(null);
     setPendingOfficialGraphic(null);
-    const previewResults = await Promise.allSettled([
-      loadOfficialAssetPreview('logo', hasLogo),
-      loadOfficialAssetPreview('graphic', hasGraphic),
-    ]);
+    const previewResults = await Promise.allSettled([loadOfficialAssetPreview(hasGraphic)]);
     if (previewResults.some((preview) => preview.status === 'rejected')) {
       setActionMessage({
         type: 'error',
@@ -989,9 +970,7 @@ const saveOfficialDocumentSettings = async (): Promise<OfficialDocumentSettings>
     const payload: Record<string, unknown> = {
       settings: settingsToSave,
     };
-    if (savedOfficialLogoConfigured && !officialLogoConfigured) payload.remove_logo = true;
     if (savedOfficialGraphicConfigured && !officialGraphicConfigured) payload.remove_graphic = true;
-    if (pendingOfficialLogo) payload.logo_file_base64 = pendingOfficialLogo;
     if (pendingOfficialGraphic) payload.graphic_file_base64 = pendingOfficialGraphic;
     const result = await requestJson('/api/admin/official-document', {
       method: 'PUT',
@@ -1009,9 +988,6 @@ const saveOfficialDocumentSettings = async (): Promise<OfficialDocumentSettings>
       typography: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.typography, ...result.settings?.typography },
       layout: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.layout, ...result.settings?.layout },
     };
-    const hasLogo = typeof result.has_logo === 'boolean'
-      ? result.has_logo
-      : typeof settings.logoObjectKey === 'string' && settings.logoObjectKey.length > 0;
     const hasGraphic = typeof result.has_graphic === 'boolean'
       ? result.has_graphic
       : typeof settings.graphicObjectKey === 'string' && settings.graphicObjectKey.length > 0;
@@ -1019,16 +995,10 @@ const saveOfficialDocumentSettings = async (): Promise<OfficialDocumentSettings>
     settings.graphicObjectKey = null;
     setOfficialDocumentSettings(settings);
     setSavedOfficialDocumentSettings(settings);
-    setOfficialLogoConfigured(hasLogo);
-    setSavedOfficialLogoConfigured(hasLogo);
     setOfficialGraphicConfigured(hasGraphic);
     setSavedOfficialGraphicConfigured(hasGraphic);
-    setPendingOfficialLogo(null);
     setPendingOfficialGraphic(null);
-    const previewResults = await Promise.allSettled([
-      loadOfficialAssetPreview('logo', hasLogo),
-      loadOfficialAssetPreview('graphic', hasGraphic),
-    ]);
+    const previewResults = await Promise.allSettled([loadOfficialAssetPreview(hasGraphic)]);
     if (previewResults.some((preview) => preview.status === 'rejected')) {
       setActionMessage({
         type: 'error',
@@ -1056,7 +1026,6 @@ const saveOfficialDocumentSettings = async (): Promise<OfficialDocumentSettings>
 };
 
 const handleOfficialAssetChange = (
-  type: 'logo' | 'graphic',
   event: React.ChangeEvent<HTMLInputElement>,
 ) => {
   const file = event.target.files?.[0];
@@ -1077,15 +1046,9 @@ const handleOfficialAssetChange = (
       setActionMessage({ type: 'error', text: 'The selected PDF image could not be read.' });
       return;
     }
-    if (type === 'logo') {
-      setPendingOfficialLogo(reader.result);
-      setOfficialLogoPreviewUrl(reader.result);
-      setOfficialLogoConfigured(true);
-    } else {
-      setPendingOfficialGraphic(reader.result);
-      setOfficialGraphicPreviewUrl(reader.result);
-      setOfficialGraphicConfigured(true);
-    }
+    setPendingOfficialGraphic(reader.result);
+    setOfficialGraphicPreviewUrl(reader.result);
+    setOfficialGraphicConfigured(true);
     setActionMessage(null);
   };
   reader.readAsDataURL(file);
@@ -1101,14 +1064,12 @@ const previewOfficialDocumentPdf = async (download = false) => {
       const { logoObjectKey: _logoObjectKey, graphicObjectKey: _graphicObjectKey, ...settings } = officialDocumentSettings;
       previewPayload.settings = {
         ...settings,
-        ...(!officialLogoConfigured ? { logoObjectKey: null } : {}),
         ...(!officialGraphicConfigured ? { graphicObjectKey: null } : {}),
         termsAndConditions: officialTerms,
       };
     } else if (savedOfficialGraphicConfigured && !officialGraphicConfigured) {
       previewPayload.settings = { graphicObjectKey: null };
     }
-    if (pendingOfficialLogo) previewPayload.logo_file_base64 = pendingOfficialLogo;
     if (pendingOfficialGraphic) previewPayload.graphic_file_base64 = pendingOfficialGraphic;
     const response = await fetchAdmin('/api/admin/official-document/preview', {
       method: 'POST',
@@ -1178,24 +1139,18 @@ const downloadIssuedOfficialDocument = async (versionNumber?: number) => {
 
 const resetOfficialDocumentSettings = () => {
   setOfficialDocumentSettings({ ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS });
-  setPendingOfficialLogo(null);
   setPendingOfficialGraphic(null);
-  setOfficialLogoConfigured(false);
   setOfficialGraphicConfigured(false);
-  setOfficialLogoPreviewUrl(null);
   setOfficialGraphicPreviewUrl(null);
   setActionMessage({ type: 'success', text: 'Defaults loaded. Save changes to persist them.' });
 };
 
 const cancelOfficialDocumentChanges = () => {
   setOfficialDocumentSettings(savedOfficialDocumentSettings);
-  setPendingOfficialLogo(null);
   setPendingOfficialGraphic(null);
-  setOfficialLogoConfigured(savedOfficialLogoConfigured);
   setOfficialGraphicConfigured(savedOfficialGraphicConfigured);
   void Promise.all([
-    loadOfficialAssetPreview('logo', savedOfficialLogoConfigured),
-    loadOfficialAssetPreview('graphic', savedOfficialGraphicConfigured),
+    loadOfficialAssetPreview(savedOfficialGraphicConfigured),
   ]).catch((error) => {
     setActionMessage({
       type: 'error',
@@ -1203,15 +1158,6 @@ const cancelOfficialDocumentChanges = () => {
     });
   });
   setActionMessage({ type: 'success', text: 'Unsaved official PDF changes were cancelled.' });
-};
-
-const removeOfficialLogo = () => {
-  if (!window.confirm('Remove the saved academy logo from future official PDFs? This does not delete issued documents.')) return;
-  setPendingOfficialLogo(null);
-  setOfficialDocumentSettings((current) => ({ ...current, logoObjectKey: null }));
-  setOfficialLogoConfigured(false);
-  setOfficialLogoPreviewUrl(null);
-  setActionMessage({ type: 'success', text: 'Logo removal is staged. Save Changes to apply it to future PDFs.' });
 };
 
 const removeOfficialHeaderPhoto = () => {
@@ -1233,7 +1179,7 @@ const cancelOfficialHeaderPhotoChanges = async () => {
   setPendingOfficialGraphic(null);
   setOfficialGraphicConfigured(savedOfficialGraphicConfigured);
   try {
-    await loadOfficialAssetPreview('graphic', savedOfficialGraphicConfigured);
+    await loadOfficialAssetPreview(savedOfficialGraphicConfigured);
     setActionMessage({ type: 'success', text: 'Unsaved header photo changes were cancelled.' });
   } catch (error) {
     setActionMessage({
@@ -1264,7 +1210,7 @@ const saveOfficialHeaderPhoto = async () => {
     setSavedOfficialGraphicConfigured(result.has_graphic);
     setPendingOfficialGraphic(null);
     const previewResults = await Promise.allSettled([
-      loadOfficialAssetPreview('graphic', result.has_graphic),
+      loadOfficialAssetPreview(result.has_graphic),
     ]);
     if (previewResults.some((preview) => preview.status === 'rejected')) {
       setActionMessage({
@@ -1818,15 +1764,15 @@ const res = await fetchAdmin(url, {
 
     const isFavicon = field === 'favicon_file_base64';
     const isHeroPhoto = field === 'hero_photo_file_base64';
-    const maxFileSize = isFavicon ? 1024 * 1024 : 3 * 1024 * 1024;
+    const maxFileSize = 3 * 1024 * 1024;
     const supportedTypes = isFavicon
-      ? ['image/jpeg', 'image/png', 'image/webp', 'image/x-icon', 'image/vnd.microsoft.icon']
+      ? ['image/jpeg', 'image/png', 'image/webp']
       : ['image/jpeg', 'image/png', 'image/webp'];
     if (!supportedTypes.includes(file.type)) {
       setActionMessage({
         type: 'error',
         text: isFavicon
-          ? 'Choose an ICO, JPEG, PNG, or WebP favicon.'
+          ? 'Choose a JPEG, PNG, or WebP favicon.'
           : isHeroPhoto
             ? 'Choose a PNG, JPG, JPEG, or WebP hero photo.'
             : 'Choose a JPEG, PNG, or WebP branding image.',
@@ -1836,7 +1782,7 @@ const res = await fetchAdmin(url, {
       return;
     }
     if (file.size > maxFileSize) {
-      setActionMessage({ type: 'error', text: `Branding images must be ${isFavicon ? '1' : '3'} MB or smaller.` });
+      setActionMessage({ type: 'error', text: 'Branding images must be 3 MB or smaller.' });
       clearPendingUpload();
       event.target.value = '';
       return;
@@ -1845,24 +1791,43 @@ const res = await fetchAdmin(url, {
     const reader = new FileReader();
     reader.onload = () => {
       const readDataUrl = String(reader.result || '');
-      const dataUrl = isFavicon && file.type === 'image/vnd.microsoft.icon'
-        ? readDataUrl.replace(/^data:image\/vnd\.microsoft\.icon;/, 'data:image/x-icon;')
-        : readDataUrl;
-      const normalizedMime = isFavicon && file.type === 'image/vnd.microsoft.icon'
-        ? 'image/x-icon'
-        : file.type;
-      if (!dataUrl.startsWith(`data:${normalizedMime};base64,`)) {
+      if (!readDataUrl.startsWith(`data:${file.type};base64,`)) {
         setActionMessage({ type: 'error', text: 'Unable to read this image. Please choose another file.' });
         clearPendingUpload();
         return;
       }
-      setEditingBranding((current) => {
-        if (!current) return current;
-        const next = { ...current, [field]: dataUrl };
-        if (field === 'hero_photo_file_base64') delete next.hero_photo_url;
-        return next;
-      });
-      setActionMessage(null);
+      const saveImage = (dataUrl: string) => {
+        setEditingBranding((current) => {
+          if (!current) return current;
+          const next = { ...current, [field]: dataUrl };
+          if (field === 'hero_photo_file_base64') delete next.hero_photo_url;
+          return next;
+        });
+        setActionMessage(null);
+      };
+      if (isFavicon && file.type === 'image/webp') {
+        const image = new Image();
+        image.onerror = () => {
+          setActionMessage({ type: 'error', text: 'The WebP favicon could not be decoded. Please choose another image.' });
+          clearPendingUpload();
+        };
+        image.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d');
+          if (!context) {
+            setActionMessage({ type: 'error', text: 'The WebP favicon could not be converted for PDF use.' });
+            clearPendingUpload();
+            return;
+          }
+          context.drawImage(image, 0, 0);
+          saveImage(canvas.toDataURL('image/png'));
+        };
+        image.src = readDataUrl;
+        return;
+      }
+      saveImage(readDataUrl);
     };
     reader.onerror = () => {
       setActionMessage({ type: 'error', text: 'Unable to read this image. Please choose another file.' });
@@ -4170,7 +4135,7 @@ const res = await fetchAdmin(url, {
                   {isSuperAdmin && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5" aria-labelledby="logo-assets-heading">
                     <div className="mb-4 border-b border-slate-100 pb-3">
                       <h2 id="logo-assets-heading" className="text-sm font-bold text-[#0B1F4D]">Logo & Visual Brand Assets</h2>
-                      <p className="mt-1 text-[11px] text-slate-500">Manage navigation and footer logos. The browser-tab icon follows the Official Admission PDF watermark.</p>
+                      <p className="mt-1 text-[11px] text-slate-500">Manage the independent main logo, footer logo, and shared website/PDF favicon.</p>
                     </div>
                     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
@@ -4199,13 +4164,21 @@ const res = await fetchAdmin(url, {
                         />
                       </div>
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
-                        <label className="mb-1.5 block font-bold text-slate-700">Browser & Mobile Icon</label>
-                        <img
-                          src="/api/site-favicon"
-                          alt="Official Admission PDF watermark logo used as the site icon"
-                          className="mt-2 h-24 w-full rounded-lg border border-slate-200 bg-white p-2 object-contain"
+                        <label className="mb-1.5 block font-bold text-slate-700">Favicon</label>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(event) => handleBrandingFileChange('favicon_file_base64', event)}
+                          className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 text-[11px]"
                         />
-                        <p className="mt-1 text-[10px] text-slate-500">Automatically synchronized with the currently saved Official Admission PDF watermark logo.</p>
+                        {(editingBranding.favicon_file_base64 || editingBranding.favicon_url) && (
+                          <img
+                            src={editingBranding.favicon_file_base64 || `/api/site-favicon?v=${encodeURIComponent(editingBranding.updated_at || 'saved')}`}
+                            alt="Favicon preview"
+                            className="mt-2 h-24 w-full rounded-lg border border-slate-200 bg-white p-2 object-contain"
+                          />
+                        )}
+                        <p className="mt-1 text-[10px] text-slate-500">PNG, JPEG, or WebP; maximum 3 MB. A square image, preferably 512 × 512 pixels, is recommended. The saved favicon is also used as the PDF watermark.</p>
                       </div>
                       <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                         <label className="mb-1.5 block font-bold text-slate-700">Footer Logo</label>
@@ -4607,7 +4580,7 @@ const res = await fetchAdmin(url, {
                         ref={officialGraphicFileInputRef}
                         type="file"
                         accept="image/png,image/jpeg"
-                        onChange={(event) => handleOfficialAssetChange('graphic', event)}
+                        onChange={handleOfficialAssetChange}
                         className="hidden"
                         aria-label="Choose admission PDF header photo"
                       />
@@ -4753,31 +4726,7 @@ const res = await fetchAdmin(url, {
                     <h2 className="font-bold text-[#0B1F4D]">Branding and typography</h2>
                     <p className="mt-1 text-xs text-slate-500">Images are stored in private R2 and fetched through authenticated admin routes.</p>
                   </div>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-3 rounded-xl border border-slate-100 p-3">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-700">Academy logo (PNG/JPEG, up to 3 MB)</p>
-                        <input
-                          ref={officialLogoFileInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg"
-                          onChange={(event) => handleOfficialAssetChange('logo', event)}
-                          className="hidden"
-                        />
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button type="button" onClick={() => officialLogoFileInputRef.current?.click()} className="min-h-9 rounded-lg bg-[#123B78] px-3 text-xs font-bold text-white hover:bg-[#0B1F4D]">
-                            {pendingOfficialLogo || officialLogoConfigured ? 'Replace Logo' : 'Upload Logo'}
-                          </button>
-                          {(officialLogoConfigured || pendingOfficialLogo) && (
-                            <button type="button" onClick={removeOfficialLogo} className="min-h-9 rounded-lg border border-rose-200 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50">Remove Logo</button>
-                          )}
-                        </div>
-                      </div>
-                      {officialLogoPreviewUrl
-                        ? <img src={officialLogoPreviewUrl} alt="Official PDF academy logo preview" className="h-24 w-full rounded-lg border border-slate-200 bg-white p-2 object-contain" />
-                        : <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">No academy logo is configured.</p>}
-                    </div>
-                  </div>
+                  <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-blue-900">The PDF watermark automatically uses the saved Favicon from Site Branding &amp; Assets. No separate PDF logo upload is needed.</p>
                   <div className="rounded-xl border border-slate-200 bg-[#F4F7FC] p-3">
                     <p className="text-xs font-bold text-[#123B78]">Fixed official document palette</p>
                     <p className="mt-1 text-[11px] text-slate-500">The PDF preview and newly issued documents use this academy palette.</p>
@@ -4875,7 +4824,7 @@ const res = await fetchAdmin(url, {
                       <label key={key} className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-100 px-3 text-xs font-semibold text-slate-700"><input type="checkbox" checked={officialDocumentSettings.layout[key]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, layout: { ...current.layout, [key]: event.target.checked } }))} />{label}</label>
                     ))}
                   </div>
-                  <p className="text-[11px] text-slate-500">The logo is included only when enabled and configured. Disabling or removing it affects future PDFs only; previously issued documents remain unchanged.</p>
+                  <p className="text-[11px] text-slate-500">The watermark uses the saved Favicon. This setting controls whether the same image is also shown as the academy logo. It affects future PDFs only; previously issued documents remain unchanged.</p>
                 </section>
 
                 <div className="sticky bottom-2 flex flex-wrap justify-end gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">

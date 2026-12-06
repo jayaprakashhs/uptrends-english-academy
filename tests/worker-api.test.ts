@@ -362,6 +362,92 @@ test('public and admin hosts serve the currently saved Official Admission PDF wa
   }
 });
 
+test('branding favicon is saved independently, served from public R2, and leaves unchanged logos intact', async () => {
+  const originalFetch = globalThis.fetch;
+  const publicMedia = mockR2Bucket();
+  const savedBranding = {
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    logo_url: 'https://media.example/branding/11111111-1111-4111-8111-111111111111.png',
+    favicon_url: 'https://media.example/branding/22222222-2222-4222-8222-222222222222.png',
+    footer_logo_url: 'https://media.example/branding/33333333-3333-4333-8333-333333333333.png',
+    hero_photo_url: null,
+    updated_at: '2026-12-01T00:00:00.000Z',
+  };
+  const oldFaviconKey = 'branding/22222222-2222-4222-8222-222222222222.png';
+  const faviconBytes = Uint8Array.from(
+    Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S2cAAAAASUVORK5CYII=', 'base64'),
+  );
+  await publicMedia.binding.put(oldFaviconKey, faviconBytes, {
+    httpMetadata: { contentType: 'image/png' },
+  });
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.hostname !== 'project.example') throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+    if (url.pathname === '/rest/v1/admin_profiles') {
+      return Response.json([{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', full_name: 'Test Admin', role: 'super_admin', is_active: true }]);
+    }
+    if (url.pathname === '/rest/v1/site_branding' && request.method === 'GET') {
+      return Response.json([savedBranding]);
+    }
+    if (url.pathname === '/rest/v1/site_branding' && request.method === 'PATCH') {
+      Object.assign(savedBranding, await request.json());
+      return Response.json(savedBranding);
+    }
+    throw new Error(`Unexpected Supabase request: ${url.pathname}`);
+  };
+
+  try {
+    const updateResponse = await handleApiRequest(
+      new Request('https://academy.example/api/admin/branding', {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer test-admin-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          logo_url: savedBranding.logo_url,
+          favicon_url: savedBranding.favicon_url,
+          footer_logo_url: savedBranding.footer_logo_url,
+          favicon_file_base64: `data:image/png;base64,${Buffer.from(faviconBytes).toString('base64')}`,
+        }),
+      }),
+      {
+        SUPABASE_URL: 'https://project.example',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+        CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+        PUBLIC_MEDIA: publicMedia.binding,
+      },
+    );
+    assert.equal(updateResponse.status, 200);
+    assert.match(savedBranding.favicon_url, /^https:\/\/media\.example\/branding\/.+\.png$/);
+    assert.equal(savedBranding.logo_url, 'https://media.example/branding/11111111-1111-4111-8111-111111111111.png');
+    assert.equal(savedBranding.footer_logo_url, 'https://media.example/branding/33333333-3333-4333-8333-333333333333.png');
+    assert.deepEqual(publicMedia.deletes, [oldFaviconKey]);
+    assert.equal(publicMedia.puts.length, 2);
+    const uploadedFaviconKey = publicMedia.puts[1].key;
+    assert.equal(publicMedia.puts[1].options?.httpMetadata?.contentType, 'image/png');
+
+    const faviconResponse = await handleApiRequest(
+      requestFor('/api/site-favicon?v=2026-12-06'),
+      {
+        SUPABASE_URL: 'https://project.example',
+        SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+        CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+        PUBLIC_MEDIA: publicMedia.binding,
+      },
+    );
+    assert.equal(faviconResponse.status, 200);
+    assert.equal(faviconResponse.headers.get('Content-Type'), 'image/png');
+    assert.equal(faviconResponse.headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(new Uint8Array(await faviconResponse.arrayBuffer()), faviconBytes);
+    assert.equal(uploadedFaviconKey, savedBranding.favicon_url.replace('https://media.example/', ''));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('branding API enforces the 3 MB limit for logos and hero photos', async () => {
   const originalFetch = globalThis.fetch;
   const publicMedia = mockR2Bucket();
@@ -378,7 +464,7 @@ test('branding API enforces the 3 MB limit for logos and hero photos', async () 
 
   try {
     const oversizedImage = `data:image/png;base64,${Buffer.alloc(3 * 1024 * 1024 + 1).toString('base64')}`;
-    for (const field of ['logo_file_base64', 'hero_photo_file_base64']) {
+    for (const field of ['logo_file_base64', 'favicon_file_base64', 'hero_photo_file_base64']) {
       const response = await handleApiRequest(
         new Request('https://academy.example/api/admin/branding', {
           method: 'PUT',
@@ -418,6 +504,7 @@ test('admins cannot upload or remove branding assets', async () => {
   try {
     for (const body of [
       { hero_photo_file_base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S2cAAAAASUVORK5CYII=' },
+      { favicon_file_base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S2cAAAAASUVORK5CYII=' },
       { hero_photo_url: null },
     ]) {
       const response = await handleApiRequest(

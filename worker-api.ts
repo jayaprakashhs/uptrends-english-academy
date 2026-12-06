@@ -78,7 +78,6 @@ interface ImagePayload {
 
 const MAX_JSON_BYTES = 15 * 1024 * 1024;
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
-const MAX_BRANDING_IMAGE_BYTES = 1024 * 1024;
 const MAX_BRANDING_LOGO_HERO_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_PASSPORT_BYTES = MAX_APPLICATION_PHOTO_BYTES;
 const ROLE_RANK: Record<string, number> = { staff: 1, admin: 2, super_admin: 3 };
@@ -660,7 +659,7 @@ const decodeImage = (
       const size = maxBytes === MAX_PASSPORT_BYTES ? `${(binary.length / 1024).toFixed(1)} KB` : `${(binary.length / (1024 * 1024)).toFixed(1)} MB`;
       return errorResponse(maxBytes === MAX_PASSPORT_BYTES
         ? `Passport photograph exceeds 300 KB limit (${size}). Please compress or choose a smaller image.`
-        : maxBytes === MAX_BRANDING_IMAGE_BYTES || maxBytes === MAX_BRANDING_LOGO_HERO_IMAGE_BYTES
+        : maxBytes === MAX_BRANDING_LOGO_HERO_IMAGE_BYTES
           ? `Branding images must be ${maxBytes / (1024 * 1024)} MB or smaller.`
           : 'Photo upload exceeds 5 MB limit.', 400);
     }
@@ -1122,6 +1121,78 @@ const readPrivateR2Object = async (
   }
 };
 
+type SavedFavicon = {
+  bytes: Uint8Array;
+  mime: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/x-icon';
+};
+
+const loadSavedFavicon = async (env: Env): Promise<SavedFavicon | null | Response> => {
+  if (!env.PUBLIC_MEDIA || !env.CLOUDFLARE_R2_PUBLIC_URL) return null;
+  const supabase = getSupabaseClient(env, true, 'site_favicon.read');
+  if (!supabase) return errorResponse('The academy favicon is currently unavailable.', 503);
+  const { data, error } = await supabase
+    .from('site_branding')
+    .select('favicon_url')
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error('The saved academy favicon could not be loaded.', {
+      operation: 'site_favicon.branding_read',
+      error_code: error.code || 'database_query_failed',
+    });
+    return errorResponse('The academy favicon is currently unavailable.', 503);
+  }
+  const key = objectKeyFromMetadata(env, data?.favicon_url, 'branding');
+  if (!key) return null;
+  if (!/^branding\/[0-9a-f-]+\.(?:jpg|png|webp|ico)$/i.test(key)) {
+    return errorResponse('The saved academy favicon reference is invalid.', 503);
+  }
+  const bucket = bucketForPrefix(env, 'branding');
+  if (!bucket?.get) return errorResponse('Public R2 media storage is not configured.', 503);
+  try {
+    const object = await bucket.get(key);
+    if (!object?.body) return errorResponse('The saved academy favicon could not be found.', 503);
+    const mime = object.httpMetadata?.contentType;
+    if (!mime || !['image/jpeg', 'image/png', 'image/webp', 'image/x-icon'].includes(mime)) {
+      return errorResponse('The saved academy favicon has an unsupported image type.', 503);
+    }
+    const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+    if (!bytes.length || bytes.byteLength > MAX_BRANDING_LOGO_HERO_IMAGE_BYTES) {
+      return errorResponse('The saved academy favicon is empty or exceeds 3 MB.', 503);
+    }
+    return { bytes, mime: mime as SavedFavicon['mime'] };
+  } catch (error) {
+    console.error('The saved academy favicon could not be read from R2.', {
+      operation: 'site_favicon.r2_read',
+      error: messageOf(error),
+    });
+    return errorResponse('The academy favicon is currently unavailable.', 503);
+  }
+};
+
+const loadPdfWatermark = async (
+  env: Env,
+  settings: OfficialDocumentSettings,
+): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' } | null | Response> => {
+  const favicon = await loadSavedFavicon(env);
+  if (isResponse(favicon)) return favicon;
+  if (favicon) {
+    const mime = favicon.mime;
+    if (mime !== 'image/png' && mime !== 'image/jpeg') {
+      return errorResponse('Re-upload the saved favicon as PNG or JPEG to use it in Official Admission PDFs.', 422);
+    }
+    return { bytes: favicon.bytes, mime };
+  }
+  if (!settings.logoObjectKey) return null;
+  const legacyLogo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
+  if (isResponse(legacyLogo)) return legacyLogo.status === 404 ? null : legacyLogo;
+  const mime = legacyLogo.mime;
+  if (mime !== 'image/png' && mime !== 'image/jpeg') {
+    return errorResponse('The legacy Official Admission PDF watermark must be PNG or JPEG.', 422);
+  }
+  return { bytes: legacyLogo.bytes, mime };
+};
+
 const loadOfficialDocumentSettings = async (
   supabase: SupabaseClient,
 ): Promise<OfficialDocumentSettings | Response> => {
@@ -1143,6 +1214,21 @@ const loadOfficialDocumentSettings = async (
 };
 
 const getSiteFavicon = async (env: Env): Promise<Response> => {
+  const favicon = await loadSavedFavicon(env);
+  if (isResponse(favicon)) return favicon;
+  if (favicon) {
+    const buffer = new ArrayBuffer(favicon.bytes.byteLength);
+    new Uint8Array(buffer).set(favicon.bytes);
+    return new Response(buffer, {
+      headers: {
+        'Content-Type': favicon.mime,
+        'Cache-Control': 'no-store',
+        'Pragma': 'no-cache',
+        'Expires': '0',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
   const supabase = getSupabaseClient(env, true, 'site_favicon.read');
   if (!supabase) return errorResponse('The academy favicon is currently unavailable.', 503);
   const settings = await loadOfficialDocumentSettings(supabase);
@@ -1163,6 +1249,8 @@ const getSiteFavicon = async (env: Env): Promise<Response> => {
     headers: {
       'Content-Type': logo.mime,
       'Cache-Control': 'no-store',
+      'Pragma': 'no-cache',
+      'Expires': '0',
       'X-Content-Type-Options': 'nosniff',
     },
   });
@@ -1329,14 +1417,13 @@ const generatePdfFromSnapshot = async (
     }
     assets.studentPhoto = { bytes: photo.bytes, mime: photo.mime as 'image/jpeg' | 'image/png' };
   }
-  if (snapshot.historical_recovery?.is_historical_recovery === true) {
+  const watermark = await loadPdfWatermark(env, settings);
+  if (isResponse(watermark)) return watermark;
+  if (watermark) {
+    assets.logo = watermark;
+  } else if (snapshot.historical_recovery?.is_historical_recovery === true) {
     const logo = await loadCurrentBrandingLogo(env);
     if (!isResponse(logo)) assets.logo = logo;
-  } else if (settings.logoObjectKey) {
-    const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-    if (!isResponse(logo) && (logo.mime === 'image/png' || logo.mime === 'image/jpeg')) {
-      assets.logo = { bytes: logo.bytes, mime: logo.mime };
-    }
   }
   if (settings.layout.showDecorations && settings.graphicObjectKey) {
     const graphic = await readPrivateR2Object(env, settings.graphicObjectKey, 'official-document-assets');
@@ -4396,19 +4483,9 @@ const previewOfficialDocument = async (
   if (isResponse(settings)) return settings;
 
   const assets: Parameters<typeof generateOfficialPdf>[0]['assets'] = {};
-  if (body.logo_file_base64 !== undefined) {
-    const logo = decodeImage(body.logo_file_base64, MAX_BRANDING_LOGO_HERO_IMAGE_BYTES);
-    if (isResponse(logo)) return logo;
-    if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
-      return errorResponse('Official PDF logos must be JPEG or PNG images.', 400);
-    }
-    assets.logo = { bytes: logo.bytes, mime: logo.mime };
-  } else if (settings.logoObjectKey) {
-    const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-    if (!isResponse(logo) && (logo.mime === 'image/png' || logo.mime === 'image/jpeg')) {
-      assets.logo = { bytes: logo.bytes, mime: logo.mime };
-    }
-  }
+  const watermark = await loadPdfWatermark(env, settings);
+  if (isResponse(watermark)) return watermark;
+  if (watermark) assets.logo = watermark;
   if (settings.layout.showDecorations) {
     if (body.graphic_file_base64 !== undefined) {
       const graphic = decodeImage(body.graphic_file_base64, MAX_BRANDING_LOGO_HERO_IMAGE_BYTES);
@@ -4626,8 +4703,7 @@ const updateBranding = async (request: Request, env: Env): Promise<Response> => 
     if (body[field] === undefined) continue;
     const image = decodeImage(
       body[field],
-      field === 'favicon_file_base64' ? MAX_BRANDING_IMAGE_BYTES : MAX_BRANDING_LOGO_HERO_IMAGE_BYTES,
-      field === 'favicon_file_base64',
+      MAX_BRANDING_LOGO_HERO_IMAGE_BYTES,
     );
     if (isResponse(image)) {
       await cleanupUploadedImages();
@@ -4643,7 +4719,7 @@ const updateBranding = async (request: Request, env: Env): Promise<Response> => 
   }
 
   for (const column of columns) {
-    if (column === 'hero_photo_url' && body.hero_photo_file_base64 !== undefined) continue;
+    if (uploadedImages.some((image) => image.column === column)) continue;
     if (normalizedBody[column] === undefined) continue;
     if (['academy_name', 'tagline', 'logo_alt'].includes(column)) {
       const value = optionalString(normalizedBody[column], column, 500);
@@ -4709,6 +4785,7 @@ const updateBranding = async (request: Request, env: Env): Promise<Response> => 
 
   for (const column of imageColumns) {
     if (updates[column] === undefined) continue;
+    if (existing?.[column] === result.data?.[column]) continue;
     const previousKey = objectKeyFromMetadata(env, existing?.[column], 'branding');
     const replacementKey = uploadedImages.find((image) => image.column === column)?.key;
     if (!previousKey || previousKey === replacementKey) continue;

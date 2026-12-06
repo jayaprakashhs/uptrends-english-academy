@@ -11,6 +11,20 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/api/site-favicon" />
     <link rel="apple-touch-icon" href="/api/site-favicon" />
+    <script>
+      void fetch('/api/branding', { cache: 'no-store', headers: { Accept: 'application/json' } })
+        .then((response) => {
+          if (!response.ok) throw new Error(`Branding request failed (${response.status}).`);
+          return response.json();
+        })
+        .then((branding) => {
+          if (typeof branding.updated_at !== 'string') return;
+          const faviconUrl = `/api/site-favicon?v=${encodeURIComponent(branding.updated_at)}`;
+          document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')
+            .forEach((link) => { link.href = faviconUrl; });
+        })
+        .catch((error) => console.error('Unable to refresh the academy favicon version.', error));
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
