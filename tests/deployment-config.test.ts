@@ -16,11 +16,13 @@ test('Wrangler deploy config targets the production Worker and preserves dashboa
   const config = JSON.parse(await readFile(new URL('../wrangler.json', import.meta.url), 'utf8')) as {
     name?: string;
     keep_vars?: boolean;
+    limits?: { cpu_ms?: number };
     triggers?: unknown;
     r2_buckets?: Array<{ binding: string; bucket_name: string }>;
   };
   assert.equal(config.name, 'uptrends-english-academy');
   assert.equal(config.keep_vars, true);
+  assert.equal(config.limits?.cpu_ms, 10000);
   assert.equal(config.triggers, undefined);
   assert.deepEqual(config.r2_buckets, [
     { binding: 'APPLICATION_MEDIA', bucket_name: 'uptrends-academy-media' },

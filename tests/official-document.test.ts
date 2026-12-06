@@ -57,7 +57,7 @@ const rgbaPng = (width: number, height: number, pixels: Array<[number, number, n
   const scanlines = Buffer.alloc(height * (width * 4 + 1));
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      const pixel = pixels[y * width + x];
+      const pixel = pixels[(y * width + x) % pixels.length];
       for (let channel = 0; channel < 4; channel += 1) {
         scanlines[y * (width * 4 + 1) + 1 + x * 4 + channel] = pixel[channel];
       }
@@ -799,6 +799,84 @@ test('official PDF shapes seven Kannada conditions, preserves Unicode extraction
   assert.ok(pages.every((pdfPage) => pdfPage.getWidth() === 595.28 && pdfPage.getHeight() === 841.89));
 });
 
+test('official PDF generation profiles a production-sized Kannada document with separate branding images', async () => {
+  const terms: OfficialTermAndCondition[] = Array.from({ length: 24 }, (_, index) => ({
+    id: `saved-term-${index + 1}`,
+    title: `ಪ್ರವೇಶ ನಿಯಮ ${index + 1}`,
+    description: [
+      `ವಿದ್ಯಾರ್ಥಿಯು ತರಗತಿಗಳಿಗೆ ನಿಯಮಿತವಾಗಿ ಹಾಜರಾಗಬೇಕು ಮತ್ತು ಎಲ್ಲಾ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಬೇಕು. ಷರತ್ತು ಸಂಖ್ಯೆ ${index + 1}.`,
+      `The student must attend classes regularly and follow all academy instructions. Saved clause ${index + 1}.`,
+    ].join('\n'),
+    displayOrder: index,
+    isActive: true,
+  }));
+  const fonts = await readKannadaFonts();
+  const logo = rgbaPng(800, 320, [[230, 40, 20, 180], [255, 180, 20, 255]]);
+  const favicon = rgbaPng(256, 256, [[20, 80, 220, 220], [20, 150, 240, 140]]);
+  const measurements: Readonly<Record<string, number>>[] = [];
+  const cpuStarted = process.cpuUsage();
+  const wallStarted = process.hrtime.bigint();
+  const bytes = await generateOfficialPdf({
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: terms },
+    student: {
+      ...student,
+      fullName: 'ವಿದ್ಯಾರ್ಥಿ Preview Student',
+      qualification: 'Graduate - ಪದವಿ',
+    },
+    course: { ...selectedCourse, name: 'IELTS Preparation - ಇಂಗ್ಲಿಷ್ ತರಬೇತಿ' },
+    joiningInformation: {
+      joiningDate: '2026-12-01',
+      classSchedule: 'Monday to Friday - ಸೋಮವಾರದಿಂದ ಶುಕ್ರವಾರ',
+      classTimings: '9:00 AM - 11:00 AM',
+      venue: 'Davangere - ದಾವಣಗೆರೆ',
+    },
+    assets: {
+      kannadaFonts: fonts,
+      headerLogo: { bytes: logo, mime: 'image/png' },
+      watermark: { bytes: favicon, mime: 'image/png' },
+    },
+    profile: (result) => measurements.push(result),
+  });
+  const cpu = process.cpuUsage(cpuStarted);
+  const wallMs = Number(process.hrtime.bigint() - wallStarted) / 1_000_000;
+  const protectionCpuStarted = process.cpuUsage();
+  const protectionWallStarted = process.hrtime.bigint();
+  const protectedBytes = await protectOfficialPdf(bytes, 'local-benchmark-owner-password-only');
+  const protectionCpu = process.cpuUsage(protectionCpuStarted);
+  const protectionWallMs = Number(process.hrtime.bigint() - protectionWallStarted) / 1_000_000;
+  const pdf = await PDFDocument.load(bytes);
+  const protectedPdf = await SecurePDFDocument.load(protectedBytes, { password: '' });
+  const extractedText = await extractUnicodePdfText(bytes);
+  const imageDimensions = pdf.context.enumerateIndirectObjects()
+    .map(([, object]) => object.toString())
+    .filter((object) => /\/Subtype\s*\/Image/.test(object) && /\/SMask\b/.test(object))
+    .map((object) => [Number(object.match(/\/Width\s+(\d+)/)?.[1]), Number(object.match(/\/Height\s+(\d+)/)?.[1])])
+    .sort((left, right) => left[0] - right[0]);
+
+  assert.equal(measurements.length, 1);
+  assert.equal(measurements[0].page_count, pdf.getPageCount());
+  assert.equal(protectedPdf.getPageCount(), pdf.getPageCount());
+  assert.ok(protectedBytes.length > bytes.length);
+  assert.equal(measurements[0].fontkit_parse_count, 2);
+  assert.ok((measurements[0].kannada_layout_count ?? 0) < 150);
+  assert.ok((measurements[0].kannada_layout_cache_hits ?? 0) > 500);
+  assert.ok((measurements[0].glyph_path_count ?? 0) > 0);
+  assert.ok(extractedText.includes('ವಿದ್ಯಾರ್ಥಿಯು ತರಗತಿಗಳಿಗೆ'));
+  assert.ok(extractedText.includes('Saved clause 24'));
+  assert.deepEqual(imageDimensions, [[256, 256], [800, 320]]);
+  console.info('Official PDF local benchmark (synthetic content only)', {
+    cpu_ms: (cpu.user + cpu.system) / 1000,
+    wall_ms: Number(wallMs.toFixed(1)),
+    pdf_bytes: bytes.length,
+    ...measurements[0],
+  });
+  console.info('Official PDF protection local benchmark', {
+    cpu_ms: (protectionCpu.user + protectionCpu.system) / 1000,
+    wall_ms: Number(protectionWallMs.toFixed(1)),
+    protected_pdf_bytes: protectedBytes.length,
+  });
+});
+
 test('official PDF prints only active terms in saved order and preserves paragraph breaks', async () => {
   const bytes = await generateOfficialPdf({
     settings: {
@@ -1103,10 +1181,35 @@ test('official PDF preview and download embed the saved main logo and favicon in
   const faviconKey = 'branding/33333333-3333-4333-8333-333333333333.png';
   const mainLogoPng = rgbaPng(2, 1, [[230, 40, 20, 180], [255, 180, 20, 255]]);
   const faviconPng = rgbaPng(1, 2, [[20, 80, 220, 220], [20, 150, 240, 140]]);
+  const savedTerms: OfficialTermAndCondition[] = [
+    {
+      id: 'preview-term-vowels',
+      title: 'ಸ್ವರ ಚಿಹ್ನೆಗಳು',
+      description: 'ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs must render correctly.',
+      displayOrder: 0,
+      isActive: true,
+    },
+    {
+      id: 'preview-term-conjuncts',
+      title: 'ಒತ್ತಕ್ಷರಗಳು',
+      description: 'ಕ್ಕ, ಕ್ಷ, ತ್ತ, ಶ್ರ, ಪ್ರ ಮತ್ತು ಜ್ಞ.\nConjunct consonants must stay shaped.',
+      displayOrder: 1,
+      isActive: true,
+    },
+    {
+      id: 'preview-term-final',
+      title: 'ಅಂತಿಮ ನಿಯಮ',
+      description: 'ಎಲ್ಲಾ ಉಳಿಸಿದ ನಿಯಮಗಳನ್ನು ಸೇರಿಸಬೇಕು.\nLast saved term is included.',
+      displayOrder: 2,
+      isActive: true,
+    },
+  ];
+  const savedSettings = { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: savedTerms };
   const fetchedLogoUrls: string[] = [];
   const fetchedFaviconKeys: string[] = [];
   const env = makeWorkerEnv({
     CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+    ASSETS: await kannadaAssetBinding(),
     PUBLIC_MEDIA: {
       get: async (key: string) => {
         fetchedFaviconKeys.push(key);
@@ -1127,7 +1230,7 @@ test('official PDF preview and download embed the saved main logo and favicon in
   });
   await withAdminFetch('super_admin', async (_request, url) => {
     if (url.pathname.endsWith('/official_document_settings')) {
-      return Response.json([{ document_data: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS }]);
+      return Response.json([{ document_data: savedSettings }]);
     }
     if (url.pathname.endsWith('/site_branding')) {
       return url.searchParams.get('select') === 'favicon_url'
@@ -1149,6 +1252,7 @@ test('official PDF preview and download embed the saved main logo and favicon in
       assert.match(response.headers.get('Content-Disposition') || '', download ? /attachment/ : /inline/);
       const bytes = new Uint8Array(await response.arrayBuffer());
       const pdf = await PDFDocument.load(bytes);
+      const extractedText = await extractUnicodePdfText(bytes);
       const imageObjects = pdf.context.enumerateIndirectObjects()
         .filter(([, object]) => /\/Subtype\s*\/Image/.test(object.toString()));
       const colorImagesWithTransparency = imageObjects
@@ -1173,6 +1277,11 @@ test('official PDF preview and download embed the saved main logo and favicon in
       assert.match(pageCommands, /1 0 0 1 33 [\d.]+ cm[\s\S]*?\/Image-\d+\s+Do/);
       assert.ok(pdf.context.enumerateIndirectObjects()
         .some(([, object]) => /\/ca\s+0\.1\b/.test(object.toString())));
+      for (const term of savedTerms) {
+        assert.ok(extractedText.includes(term.title), `Expected saved term: ${term.title}`);
+        const englishText = term.description.split('\n')[1];
+        assert.ok(extractedText.includes(englishText), `Expected saved term text: ${englishText}`);
+      }
     }
   });
 

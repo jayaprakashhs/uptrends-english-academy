@@ -12,7 +12,7 @@ import {
   type PDFImage,
   type PDFPage,
 } from '@cantoo/pdf-lib';
-import fontkit, { type Font as FontkitFont } from '@cantoo/fontkit';
+import fontkit, { type Font as FontkitFont, type FontCollection as FontkitFontCollection } from '@cantoo/fontkit';
 import { formatJoiningDateForEmail } from './joining-information';
 import { SOCIAL_LINKS } from './src/lib/socialLinks';
 import type { Gender } from './gender';
@@ -121,6 +121,7 @@ export interface OfficialDocumentInput {
   joiningInformation?: OfficialJoiningInformation;
   assets?: OfficialDocumentAssets;
   previewOnly?: boolean;
+  profile?: (measurements: Readonly<Record<string, number>>) => void;
 }
 
 export const DEFAULT_OFFICIAL_DOCUMENT_SETTINGS: OfficialDocumentSettings = {
@@ -190,9 +191,34 @@ export const containsKannadaText = (value: unknown): boolean => {
   return Object.values(value).some(containsKannadaText);
 };
 
-const parseKannadaFont = (bytes: Uint8Array): FontkitFont => {
-  const parsedFont = fontkit.create(bytes);
-  if (!('layout' in parsedFont) || !('unitsPerEm' in parsedFont)) {
+type FontkitCreateResult = FontkitFont | FontkitFontCollection | null;
+type FontkitEngine = {
+  create(bytes: Uint8Array, postscriptName?: string): FontkitCreateResult;
+};
+
+const createRequestFontkit = (onParse?: () => void): FontkitEngine => {
+  const parsedFonts = new WeakMap<Uint8Array, Map<string | undefined, FontkitCreateResult>>();
+  return {
+    create(bytes, postscriptName) {
+      let parsedByName = parsedFonts.get(bytes);
+      if (!parsedByName) {
+        parsedByName = new Map();
+        parsedFonts.set(bytes, parsedByName);
+      }
+      if (parsedByName.has(postscriptName)) return parsedByName.get(postscriptName)!;
+      const parsedFont = postscriptName === undefined
+        ? fontkit.create(bytes)
+        : fontkit.create(bytes, postscriptName);
+      parsedByName.set(postscriptName, parsedFont);
+      onParse?.();
+      return parsedFont;
+    },
+  };
+};
+
+const parseKannadaFont = (bytes: Uint8Array, fontkitEngine: FontkitEngine): FontkitFont => {
+  const parsedFont = fontkitEngine.create(bytes);
+  if (!parsedFont || !('layout' in parsedFont) || !('unitsPerEm' in parsedFont)) {
     throw new Error('The configured Kannada font is not a single supported font.');
   }
   return parsedFont;
@@ -217,10 +243,26 @@ export async function generateOfficialPdf({
   joiningInformation,
   assets,
   previewOnly = false,
+  profile,
 }: OfficialDocumentInput): Promise<Uint8Array> {
+  const startedAt = profile ? performance.now() : 0;
+  const measurements: Record<string, number> | undefined = profile ? {} : undefined;
+  const recordDuration = profile
+    ? (name: string, start: number) => {
+      measurements![name] = (measurements![name] ?? 0) + performance.now() - start;
+    }
+    : undefined;
+  const shapedTextCache = new Map<FontkitFont, Map<string, ReturnType<FontkitFont['layout']>>>();
+  const shapedGlyphCounts = new Map<FontkitFont, number>();
+  const maxCachedGlyphsPerFont = 4096;
   const pdf = await PDFDocument.create();
   const fontFamily = settings.typography.fontFamily;
-  pdf.registerFontkit(fontkit);
+  const requestFontkit = createRequestFontkit(profile
+    ? () => {
+      measurements!.fontkit_parse_count = (measurements!.fontkit_parse_count ?? 0) + 1;
+    }
+    : undefined);
+  pdf.registerFontkit(requestFontkit);
   let regular: PDFFont;
   let bold: PDFFont;
   let kannadaRegular: PDFFont | null = null;
@@ -233,11 +275,16 @@ export async function generateOfficialPdf({
     if (!kannadaFonts) {
       throw new Error('Kannada text requires the bundled Noto Sans Kannada Regular and Bold fonts.');
     }
-    kannadaRegularLayout = parseKannadaFont(kannadaFonts.regular);
-    kannadaBoldLayout = parseKannadaFont(kannadaFonts.bold);
-    kannadaRegular = await pdf.embedFont(kannadaFonts.regular, { subset: true });
-    kannadaBold = await pdf.embedFont(kannadaFonts.bold, { subset: true });
+    const fontParseStarted = profile ? performance.now() : 0;
+    kannadaRegularLayout = parseKannadaFont(kannadaFonts.regular, requestFontkit);
+    kannadaBoldLayout = parseKannadaFont(kannadaFonts.bold, requestFontkit);
+    if (recordDuration) recordDuration('font_parse_ms', fontParseStarted);
+    const fontEmbedStarted = profile ? performance.now() : 0;
+    kannadaRegular = await pdf.embedFont(kannadaFonts.regular);
+    kannadaBold = await pdf.embedFont(kannadaFonts.bold);
+    if (recordDuration) recordDuration('kannada_font_embed_ms', fontEmbedStarted);
   }
+  const standardFontEmbedStarted = profile ? performance.now() : 0;
   regular = await pdf.embedFont(
     fontFamily === 'TimesRoman'
       ? StandardFonts.TimesRoman
@@ -252,6 +299,7 @@ export async function generateOfficialPdf({
         ? StandardFonts.CourierBold
         : StandardFonts.HelveticaBold,
   );
+  if (recordDuration) recordDuration('standard_font_embed_ms', standardFontEmbedStarted);
   const colors = {
     orange: colorFromHex(settings.colors.orange),
     navy: colorFromHex(settings.colors.navy),
@@ -278,6 +326,7 @@ export async function generateOfficialPdf({
   let studentPhoto: PDFImage | null = null;
   let decorativeGraphic: PDFImage | null = null;
 
+  const imageEmbedStarted = profile ? performance.now() : 0;
   if (assets?.watermark) {
     try {
       watermarkImage = assets.watermark.mime === 'image/png'
@@ -306,6 +355,7 @@ export async function generateOfficialPdf({
       ? await pdf.embedPng(assets.graphic.bytes)
       : await pdf.embedJpg(assets.graphic.bytes);
   }
+  if (recordDuration) recordDuration('image_embed_ms', imageEmbedStarted);
 
   const paintPage = (target: PDFPage) => {
     target.drawRectangle({
@@ -389,10 +439,42 @@ export async function generateOfficialPdf({
     return { embedded, layout };
   };
 
+  const shapeKannada = (text: string, layout: FontkitFont): ReturnType<FontkitFont['layout']> => {
+    let runs = shapedTextCache.get(layout);
+    if (!runs) {
+      runs = new Map();
+      shapedTextCache.set(layout, runs);
+    }
+    const cached = runs.get(text);
+    if (cached) {
+      if (measurements) {
+        measurements.kannada_layout_cache_hits = (measurements.kannada_layout_cache_hits ?? 0) + 1;
+      }
+      return cached;
+    }
+    const shapingStarted = profile ? performance.now() : 0;
+    const run = layout.layout(text);
+    if (recordDuration) recordDuration('kannada_layout_ms', shapingStarted);
+    if (measurements) {
+      measurements.kannada_layout_count = (measurements.kannada_layout_count ?? 0) + 1;
+    }
+    if (text.length <= 512 && run.glyphs.length <= maxCachedGlyphsPerFont) {
+      let cachedGlyphCount = shapedGlyphCounts.get(layout) ?? 0;
+      while (cachedGlyphCount + run.glyphs.length > maxCachedGlyphsPerFont && runs.size) {
+        const oldestText = runs.keys().next().value!;
+        cachedGlyphCount -= runs.get(oldestText)!.glyphs.length;
+        runs.delete(oldestText);
+      }
+      runs.set(text, run);
+      shapedGlyphCounts.set(layout, cachedGlyphCount + run.glyphs.length);
+    }
+    return run;
+  };
+
   const textWidth = (text: string, font: PDFFont, size: number): number => {
     if (!KANNADA_SCRIPT.test(text)) return font.widthOfTextAtSize(text, size);
     const { layout } = fontForKannada(font);
-    const run = layout.layout(text);
+    const run = shapeKannada(text, layout);
     const advance = run.positions
       ? run.positions.reduce((total, position) => total + position.xAdvance, 0)
       : run.glyphs.reduce((total, glyph) => total + glyph.advanceWidth, 0);
@@ -423,10 +505,11 @@ export async function generateOfficialPdf({
       renderMode: TextRenderingMode.Invisible,
     });
 
-    const run = layout.layout(text);
+    const run = shapeKannada(text, layout);
     const scale = size / layout.unitsPerEm;
     let penX = 0;
     let penY = 0;
+    const glyphPathsStarted = profile ? performance.now() : 0;
     const paths = run.glyphs.map((glyph, index) => {
       const position = run.positions?.[index];
       const xAdvance = position?.xAdvance ?? glyph.advanceWidth;
@@ -445,6 +528,10 @@ export async function generateOfficialPdf({
       penY += yAdvance;
       return path;
     }).filter(Boolean).join(' ');
+    if (recordDuration) recordDuration('glyph_path_ms', glyphPathsStarted);
+    if (measurements) {
+      measurements.glyph_path_count = (measurements.glyph_path_count ?? 0) + run.glyphs.length;
+    }
     if (paths) {
       target.drawSvgPath(paths, {
         x: options.x ?? 0,
@@ -1507,7 +1594,15 @@ export async function generateOfficialPdf({
     });
   }
 
-  return pdf.save();
+  const saveStarted = profile ? performance.now() : 0;
+  const bytes = await pdf.save();
+  if (recordDuration) recordDuration('pdf_save_ms', saveStarted);
+  if (profile && measurements) {
+    measurements.page_count = pages.length;
+    measurements.total_ms = performance.now() - startedAt;
+    profile(measurements);
+  }
+  return bytes;
 }
 export const isValidOfficialDocumentSettings = (
   value: unknown,
