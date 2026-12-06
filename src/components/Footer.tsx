@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Logo } from './Logo';
 import { SocialIcons } from './Header';
 import { MapPin, Phone, Mail, ArrowUpRight } from 'lucide-react';
@@ -16,6 +16,18 @@ export const Footer: React.FC<FooterProps> = ({
   openCallbackModal,
   branding,
 }) => {
+  const [termsOpen, setTermsOpen] = useState(false);
+  const [terms, setTerms] = useState<Array<{ id: string; title: string; description: string; displayOrder: number; isActive: boolean }>>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/terms-and-conditions', { signal: controller.signal, headers: { Accept: 'application/json' } })
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error('Unable to load terms')))
+      .then((data) => {
+        if (Array.isArray(data?.termsAndConditions)) setTerms(data.termsAndConditions);
+      })
+      .catch(() => setTerms([]));
+    return () => controller.abort();
+  }, []);
   const whatsappMessage = [
     "Hello Uptrend's English Academy,",
     'I would like to know more about your English training programs.',
@@ -219,6 +231,11 @@ export const Footer: React.FC<FooterProps> = ({
         <div className="pt-8 mt-8 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-4">
           <p>© {new Date().getFullYear()} Uptrend’s English Academy. All rights reserved. Davangere, Karnataka.</p>
           <div className="flex items-center gap-6">
+            {terms.length > 0 && (
+              <button type="button" onClick={() => setTermsOpen(true)} className="text-slate-400 underline-offset-4 hover:text-orange-400 hover:underline">
+                Terms &amp; Conditions
+              </button>
+            )}
             <span>English Language School & Spoken English Training Center</span>
             <span className="text-slate-700">|</span>
             <span className="flex items-center gap-1 text-slate-400">
@@ -227,6 +244,27 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
         </div>
       </div>
+      {termsOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="public-terms-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setTermsOpen(false); }}>
+          <article className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 text-slate-800 shadow-2xl sm:p-8">
+            <header className="flex items-start justify-between gap-4 border-b border-orange-200 pb-4">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[.16em] text-orange-700">Uptrend's English Academy</p>
+                <h2 id="public-terms-title" className="mt-1 text-xl font-extrabold text-[#123B78]">Terms &amp; Conditions</h2>
+              </div>
+              <button type="button" onClick={() => setTermsOpen(false)} className="min-h-10 shrink-0 rounded-lg border border-slate-300 px-3 font-bold text-slate-700">Close</button>
+            </header>
+            <ol className="kannada-content mt-5 space-y-5">
+              {terms.map((term, index) => (
+                <li key={term.id} className="text-sm leading-7">
+                  {term.title.trim() && <h3 className="mb-1 font-bold text-[#123B78]">{index + 1}. {term.title}</h3>}
+                  <p className="whitespace-pre-wrap">{term.title.trim() ? term.description : `${index + 1}. ${term.description}`}</p>
+                </li>
+              ))}
+            </ol>
+          </article>
+        </div>
+      )}
     </footer>
   );
 };

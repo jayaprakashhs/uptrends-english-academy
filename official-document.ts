@@ -7,9 +7,11 @@ import {
   type PDFFont,
   type PDFImage,
   type PDFPage,
-} from 'pdf-lib';
+} from '@cantoo/pdf-lib';
+import fontkit from '@cantoo/fontkit';
 import { formatJoiningDateForEmail } from './joining-information';
 import { SOCIAL_LINKS } from './src/lib/socialLinks';
+import type { Gender } from './gender';
 
 export type OfficialFontFamily = 'Helvetica' | 'TimesRoman' | 'Courier';
 export type OfficialPageSize = 'A4' | 'Letter';
@@ -70,6 +72,7 @@ export interface OfficialStudent {
   applicationNumber: string;
   admissionDate?: string | null;
   qualificationCategory?: 'Student' | 'Graduate' | 'Working' | null;
+  gender?: Gender | null;
   qualification: string;
   programName: string;
   email: string;
@@ -163,7 +166,15 @@ const printable = (value: unknown): string =>
   String(value ?? '')
     .replace(/[’‘]/g, "'")
     .replace(/[–—]/g, '-')
-    .replace(/[^\x20-\x7E\u2022\u00B7]/g, '?');
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+
+const splitTextSegments = (value: string): string[] => {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(value), (segment) => segment.segment);
+  }
+  return Array.from(value);
+};
 
 const colorFromHex = (value: string) => {
   const hex = value.replace('#', '');
@@ -187,20 +198,51 @@ export async function generateOfficialPdf({
 }: OfficialDocumentInput): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const fontFamily = settings.typography.fontFamily;
-  const regular = await pdf.embedFont(
-    fontFamily === 'TimesRoman'
-      ? StandardFonts.TimesRoman
-      : fontFamily === 'Courier'
-        ? StandardFonts.Courier
-        : StandardFonts.Helvetica,
-  );
-  const bold = await pdf.embedFont(
-    fontFamily === 'TimesRoman'
-      ? StandardFonts.TimesRomanBold
-      : fontFamily === 'Courier'
-        ? StandardFonts.CourierBold
-        : StandardFonts.HelveticaBold,
-  );
+  pdf.registerFontkit(fontkit);
+  let regular: PDFFont;
+  let bold: PDFFont;
+  let kannadaRegular: PDFFont;
+  let kannadaBold: PDFFont;
+  try {
+    const [regularResponse, boldResponse] = await Promise.all([
+      fetch('https://fonts.gstatic.com/s/notosanskannada/v32/8vIs7xs32H97qzQKnzfeXycxXZyUmySvZWItmf1fe6TVmgop9ndpS-BqHEyGrDvNzSI.ttf'),
+      fetch('https://fonts.gstatic.com/s/notosanskannada/v32/8vIs7xs32H97qzQKnzfeXycxXZyUmySvZWItmf1fe6TVmgop9ndpS-BqHEyGrNzKzSI.ttf'),
+    ]);
+    if (!regularResponse.ok || !boldResponse.ok) throw new Error('Noto Sans Kannada fonts are unavailable');
+    kannadaRegular = await pdf.embedFont(await regularResponse.arrayBuffer(), { subset: true });
+    kannadaBold = await pdf.embedFont(await boldResponse.arrayBuffer(), { subset: true });
+    regular = await pdf.embedFont(
+      fontFamily === 'TimesRoman'
+        ? StandardFonts.TimesRoman
+        : fontFamily === 'Courier'
+          ? StandardFonts.Courier
+          : StandardFonts.Helvetica,
+    );
+    bold = await pdf.embedFont(
+      fontFamily === 'TimesRoman'
+        ? StandardFonts.TimesRomanBold
+        : fontFamily === 'Courier'
+          ? StandardFonts.CourierBold
+          : StandardFonts.HelveticaBold,
+    );
+  } catch {
+    regular = await pdf.embedFont(
+      fontFamily === 'TimesRoman'
+        ? StandardFonts.TimesRoman
+        : fontFamily === 'Courier'
+          ? StandardFonts.Courier
+          : StandardFonts.Helvetica,
+    );
+    bold = await pdf.embedFont(
+      fontFamily === 'TimesRoman'
+        ? StandardFonts.TimesRomanBold
+        : fontFamily === 'Courier'
+          ? StandardFonts.CourierBold
+          : StandardFonts.HelveticaBold,
+    );
+    kannadaRegular = regular;
+    kannadaBold = bold;
+  }
   const colors = {
     orange: colorFromHex(settings.colors.orange),
     navy: colorFromHex(settings.colors.navy),
@@ -342,7 +384,7 @@ export async function generateOfficialPdf({
         line = candidate;
       }
       if (font.widthOfTextAtSize(line, size) > maxWidth) {
-        const characters = [...line];
+        const characters = splitTextSegments(line);
         line = '';
         for (const character of characters) {
           const next = `${line}${character}`;
@@ -394,7 +436,7 @@ export async function generateOfficialPdf({
       if (font.widthOfTextAtSize(word, size) > maxWidth) {
         parts = [];
         let part = '';
-        for (const character of word) {
+        for (const character of splitTextSegments(word)) {
           if (part && font.widthOfTextAtSize(`${part}${character}`, size) > maxWidth) {
             parts.push(part);
             part = character;
@@ -839,6 +881,7 @@ export async function generateOfficialPdf({
       ...(student.qualificationCategory
         ? [{ label: 'Category', value: student.qualificationCategory }]
         : []),
+      ...(student.gender ? [{ label: 'Gender', value: student.gender }] : []),
       ...(student.qualification ? [{ label: 'Qualification', value: student.qualification }] : []),
       ...contactRows.map(([label, value]) => ({ label, value })),
       ...(student.dateOfBirth ? [{ label: 'Date of Birth', value: student.dateOfBirth }] : []),
@@ -909,7 +952,7 @@ export async function generateOfficialPdf({
       const rowHeight = rowHeights[rowIndex];
       row.forEach((field, columnIndex) => {
         const fieldX = detailsX + columnIndex * (cellWidth + 18);
-        page.drawText(printable(field.label.toUpperCase()), {
+        page.drawText(printable(field.label === 'Gender' ? 'Gender' : field.label.toUpperCase()), {
           x: fieldX,
           y: detailsY - 1,
           size: 5.8,
@@ -1118,20 +1161,22 @@ export async function generateOfficialPdf({
     };
     drawTermsHeading();
     activeTerms.forEach((term, termIndex) => {
-      const lines: Array<{ text: string; title: boolean; gap: number }> = [];
+      const lines: Array<{ text: string; title: boolean; gap: number; font: PDFFont }> = [];
       if (term.title.trim()) {
-        wrapTextLines(term.title, bold, bodySize, contentWidth - 51)
-          .forEach((text) => lines.push({ text, title: true, gap: lineGap }));
+        const titleFont = /[\u0C80-\u0CFF]/.test(term.title) ? kannadaBold : bold;
+        wrapTextLines(term.title, titleFont, bodySize, contentWidth - 51)
+          .forEach((text) => lines.push({ text, title: true, gap: lineGap, font: titleFont }));
       }
       term.description.replace(/\r\n?/g, '\n').split('\n').forEach((paragraph, paragraphIndex) => {
         if (!paragraph.trim()) {
-          lines.push({ text: '', title: false, gap: lineGap * 0.55 });
+          lines.push({ text: '', title: false, gap: lineGap * 0.55, font: kannadaRegular });
         } else {
-          wrapTextLines(paragraph, regular, bodySize, contentWidth - 51)
-            .forEach((text) => lines.push({ text, title: false, gap: lineGap }));
+          const paragraphFont = /[\u0C80-\u0CFF]/.test(paragraph) ? kannadaRegular : regular;
+          wrapTextLines(paragraph, paragraphFont, bodySize, contentWidth - 51)
+            .forEach((text) => lines.push({ text, title: false, gap: lineGap, font: paragraphFont }));
         }
         if (paragraphIndex < term.description.split(/\r\n?|\n/).length - 1 && paragraph.trim()) {
-          lines.push({ text: '', title: false, gap: lineGap * 0.35 });
+          lines.push({ text: '', title: false, gap: lineGap * 0.35, font: kannadaRegular });
         }
       });
       if (!lines.length) return;
@@ -1171,7 +1216,7 @@ export async function generateOfficialPdf({
               x: margin + 31,
               y: textY,
               size: bodySize,
-              font: line.title ? bold : regular,
+              font: line.font,
               color: line.title ? colors.navy : colors.ink,
               maxWidth: contentWidth - 44,
             });

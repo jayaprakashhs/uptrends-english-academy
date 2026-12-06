@@ -52,7 +52,7 @@ export const AnnouncementBanner: React.FC<AnnouncementBannerProps> = ({
 
   const renderAnnouncementItems = (isDuplicate = false) => announcements.map((announcement) => (
     <span key={`${announcement.id}${isDuplicate ? '-duplicate' : ''}`} className="inline-flex items-center gap-3 px-5">
-      <span>{announcement.content}</span>
+      <span className="kannada-content whitespace-normal break-words">{announcement.content}</span>
       {announcement.button_action && (
         <button
           type="button"

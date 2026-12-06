@@ -344,6 +344,17 @@ the single-bootstrap setup above; do not edit or replay previously applied
 bootstrap migrations. The migration is not applied automatically and must not
 be applied to production without approval.
 
+## 2.8. Gender on public submissions
+
+After reviewing the SQL, manually apply
+`supabase/migrations/20261206000004_add_gender_to_submissions.sql` after the
+other pending migrations. It adds nullable, constrained Gender columns to
+applications, demo-class requests, and callback requests, and updates the
+official-document snapshot function so newly issued admission PDFs use the
+saved application value. Existing rows remain unchanged; older PDF snapshots
+without Gender continue to omit the field. The application does not apply this
+migration automatically.
+
 ---
 
 ## 3. Provisioning the Super Admin (Target UID: `59bbb687-4e0d-47f7-b458-5a91955f915d`)

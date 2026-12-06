@@ -1,6 +1,42 @@
 
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Noto Sans Kannada";
+  src: url("/assets/fonts/NotoSansKannada-Regular.ttf") format("truetype");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Sans Kannada";
+  src: url("/assets/fonts/NotoSansKannada-Bold.ttf") format("truetype");
+  font-weight: 700 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+.kannada-content,
+.kannada-content textarea,
+.kannada-content input,
+.kannada-content p,
+.kannada-content span,
+.kannada-content h1,
+.kannada-content h2,
+.kannada-content h3,
+.kannada-content h4,
+.kannada-content li,
+.kannada-content ol,
+.kannada-content ul {
+  font-family: "Noto Sans Kannada", "Noto Sans", "Arial Unicode MS", "Tunga", sans-serif;
+  unicode-bidi: plaintext;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: inherit;
+}
+
 /* ==============================
    Marquee animation
    ============================== */
@@ -76,7 +112,8 @@
     opacity: 0.72;
   }
 
-  .premium-dropdown-trigger.demo-program-select {
+  .premium-dropdown-trigger.demo-program-select,
+  .premium-dropdown-trigger.gender-select {
     min-height: 0;
     padding: 0.625rem 0.75rem;
     border-color: #cbd5e1 !important;
@@ -89,7 +126,9 @@
   }
 
   .premium-dropdown-trigger.demo-program-select:hover:not(:disabled),
-  .premium-dropdown-trigger.demo-program-select[aria-expanded="true"] {
+  .premium-dropdown-trigger.gender-select:hover:not(:disabled),
+  .premium-dropdown-trigger.demo-program-select[aria-expanded="true"],
+  .premium-dropdown-trigger.gender-select[aria-expanded="true"] {
     border-color: #f97316 !important;
   }
 
@@ -100,12 +139,36 @@
     box-shadow: none;
   }
 
+  .premium-dropdown-trigger.gender-select:focus-visible {
+    border-color: #f97316 !important;
+    outline: 2px solid rgb(249 115 22 / 20%);
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+
+  .premium-dropdown-trigger.gender-select[aria-invalid="true"] {
+    border-color: #e11d48 !important;
+  }
+
+  .premium-dropdown-trigger.gender-select .premium-dropdown-placeholder {
+    color: #64748b;
+  }
+
   .premium-dropdown:has(> .premium-dropdown-native:invalid) > .premium-dropdown-trigger.demo-program-select > span:first-child {
     color: #94a3b8;
   }
 
-  .premium-dropdown-trigger.demo-program-select .premium-dropdown-chevron {
+  .premium-dropdown-trigger.demo-program-select .premium-dropdown-chevron,
+  .premium-dropdown-trigger.gender-select .premium-dropdown-chevron {
     color: #64748b;
+  }
+
+  @media (max-width: 639px) {
+    .premium-dropdown-trigger.demo-program-select,
+    .premium-dropdown-trigger.gender-select {
+      width: 100%;
+      min-height: 2.75rem;
+    }
   }
 
   .premium-dropdown-chevron {

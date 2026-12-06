@@ -5,6 +5,7 @@ import { ContactValidationMessage, useContactDuplicateValidation } from '../hook
 import type { Program } from '../types';
 import { PremiumDropdown } from './PremiumDropdown';
 import { RequiredMark } from './RequiredMark';
+import { GENDER_OPTIONS, validateGender, type Gender } from '../../gender';
 
 interface DemoClassBookingModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ interface DemoClassBookingModalProps {
 
 interface DemoClassForm {
   full_name: string;
+  gender: Gender | '';
   mobile: string;
   email: string;
   program_name: string;
@@ -33,6 +35,7 @@ interface DemoClassForm {
 
 const emptyForm: DemoClassForm = {
   full_name: '',
+  gender: '',
   mobile: '',
   email: '',
   program_name: '',
@@ -59,6 +62,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
 }) => {
   const [form, setForm] = useState<DemoClassForm>(emptyForm);
   const [error, setError] = useState<string | null>(null);
+  const [genderError, setGenderError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const dateOfBirthInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -69,6 +73,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
     if (!isOpen) {
       setForm(emptyForm);
       setError(null);
+      setGenderError(null);
       setSubmitted(false);
       return;
     }
@@ -106,6 +111,12 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    const genderValidation = validateGender(form.gender);
+    setGenderError(genderValidation.valid ? null : genderValidation.error);
+    if (!genderValidation.valid) {
+      setError(genderValidation.error);
+      return;
+    }
     if (!isValidIndianMobileNumber(form.mobile)) {
       setError('Enter a valid Indian mobile number.');
       return;
@@ -127,7 +138,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
       const response = await fetch('/api/demo-class-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, gender: genderValidation.value }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) {
@@ -209,6 +220,29 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
                 <input name="email" type="email" value={form.email} onChange={updateForm} onBlur={() => void contactValidation.validateEmail(form.email)} aria-invalid={Boolean(contactValidation.emailCheck.error)} aria-describedby="demo-email-validation" required maxLength={320} autoComplete="email" className={`${inputClassName} ${contactValidation.emailCheck.error ? 'border-rose-600' : ''}`} />
                 <ContactValidationMessage id="demo-email-validation" state={contactValidation.emailCheck} />
               </label>
+              <div className="min-w-0 text-xs font-bold text-slate-700">
+                <label htmlFor="demo-gender">Gender <RequiredMark /></label>
+                <PremiumDropdown
+                  id="demo-gender"
+                  name="gender"
+                  aria-label="Gender"
+                  aria-invalid={Boolean(genderError)}
+                  aria-describedby="demo-gender-error"
+                  value={form.gender}
+                  onChange={(value) => {
+                    const selectedGender = validateGender(value);
+                    setForm((current) => ({ ...current, gender: selectedGender.valid ? selectedGender.value : '' }));
+                    setGenderError(null);
+                    setError(null);
+                  }}
+                  onInvalid={() => setGenderError('Gender is required.')}
+                  required
+                  placeholder="Select Gender"
+                  className={`${inputClassName} gender-select`}
+                  options={GENDER_OPTIONS.map((option) => ({ value: option, label: option }))}
+                />
+                {genderError && <p id="demo-gender-error" role="alert" className="mt-1 text-[11px] font-medium text-rose-700">{genderError}</p>}
+              </div>
               <div className="min-w-0 text-xs font-bold text-slate-700">
                 <label htmlFor="demo-program">Program of Interest <RequiredMark /></label>
                 <PremiumDropdown

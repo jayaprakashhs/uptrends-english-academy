@@ -275,6 +275,7 @@ test('existing callback email uses persisted settings without changing its recip
         full_name: 'Preview Applicant',
         mobile: '+91 9008000211',
         email: 'preview@example.com',
+        gender: 'Female',
         program_name: 'Spoken English',
         preferred_contact_time: 'Afternoon',
         message: 'Please call me.',
@@ -298,6 +299,7 @@ test('existing callback email uses persisted settings without changing its recip
     assert.match(String(resendPayload.html), /Custom Button/);
     assert.match(String(resendPayload.html), /Preview Applicant/);
     assert.match(String(resendPayload.html), /Mobile Number/);
+    assert.match(String(resendPayload.html), /Gender[\s\S]*?Female/);
     assert.match(String(resendPayload.html), /Program of Interest[\s\S]*?Spoken English/);
     assert.match(String(resendPayload.html), /Preferred Contact Time/);
     assert.match(String(resendPayload.html), /Message[\s\S]*?Please call me\./);

@@ -224,4 +224,20 @@ test('Worker application reads and Admin Portal details include category-specifi
   assert.match(adminPortal, /selectedApp\.occupation/);
   assert.match(adminPortal, /selectedApp\.place/);
   assert.match(adminPortal, /selectedApp\.city/);
+  assert.match(worker, /applications: '[^']*gender/);
+  assert.match(adminPortal, /selectedApp\.gender/);
+});
+
+test('gender migration adds nullable, constrained columns without rewriting submissions', async () => {
+  const migration = await readFile(
+    new URL('../supabase/migrations/20261206000004_add_gender_to_submissions.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /BEGIN;[\s\S]*COMMIT;/);
+  for (const table of ['applications', 'demo_class_requests', 'callback_requests']) {
+    assert.match(migration, new RegExp(`ALTER TABLE public\\.${table}[\\s\\S]*ADD COLUMN IF NOT EXISTS gender TEXT`));
+    assert.match(migration, /gender IS NULL OR gender IN \('Male', 'Female', 'Other'\)/);
+  }
+  assert.match(migration, /'gender', v_application\.gender/);
+  assert.doesNotMatch(migration, /\b(?:UPDATE|DELETE|DROP)\b/i);
 });

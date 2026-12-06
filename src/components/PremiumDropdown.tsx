@@ -21,6 +21,7 @@ interface PremiumDropdownProps {
   disabled?: boolean;
   className?: string;
   placeholder?: string;
+  onInvalid?: () => void;
 }
 
 interface MenuPosition {
@@ -43,6 +44,7 @@ export const PremiumDropdown: React.FC<PremiumDropdownProps> = ({
   disabled = false,
   className = '',
   placeholder,
+  onInvalid,
 }) => {
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -197,6 +199,7 @@ export const PremiumDropdown: React.FC<PremiumDropdownProps> = ({
           onChange={(event) => onChange(event.currentTarget.value)}
           onInvalid={(event) => {
             event.preventDefault();
+            onInvalid?.();
             triggerRef.current?.focus();
             openMenu();
           }}
@@ -225,7 +228,7 @@ export const PremiumDropdown: React.FC<PremiumDropdownProps> = ({
         onKeyDown={handleKeyDown}
         className={`premium-dropdown-trigger ${className}`}
       >
-        <span className="min-w-0 flex-1 truncate text-left">
+        <span className={`premium-dropdown-value min-w-0 flex-1 truncate text-left ${selectedOption ? '' : 'premium-dropdown-placeholder'}`}>
           {selectedOption?.label || placeholder || ''}
         </span>
         <ChevronDown className={`premium-dropdown-chevron h-4 w-4 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />

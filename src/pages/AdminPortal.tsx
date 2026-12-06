@@ -1605,7 +1605,7 @@ const res = await fetchAdmin(url, {
       const res = await fetchAdmin(url, {
         method,
         headers: getAuthHeaders(),
-        body: JSON.stringify({ ...editingAnnouncement, content: editingAnnouncement.content.trim() }),
+        body: JSON.stringify({ ...editingAnnouncement, content: editingAnnouncement.content }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save announcement');
@@ -2920,7 +2920,10 @@ const res = await fetchAdmin(url, {
                     <div className="divide-y divide-slate-100 px-5">
                       {recentCallbacks.map((callback) => (
                         <div key={callback.id} className="flex min-w-0 items-center justify-between gap-3 py-3">
-                          <div className="min-w-0"><p className="truncate text-xs font-semibold text-slate-900">{callback.full_name}</p><p className="mt-1 truncate text-[11px] text-slate-500">{callback.program_name || 'Not specified'} · {new Date(callback.created_at).toLocaleDateString('en-IN')}</p></div>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-slate-900">{callback.full_name}</p>
+                            <p className="mt-1 truncate text-[11px] text-slate-500">{callback.program_name || 'Not specified'} · {callback.gender || 'Gender not provided'} · {new Date(callback.created_at).toLocaleDateString('en-IN')}</p>
+                          </div>
                           <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${callback.status === 'Completed' ? 'bg-emerald-50 text-emerald-700' : callback.status === 'Contacted' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>{callback.status}</span>
                         </div>
                       ))}
@@ -3906,7 +3909,7 @@ const res = await fetchAdmin(url, {
                 {announcements.map((ann) => (
                   <div key={ann.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
                     <div className="space-y-2 min-w-0 sm:pr-4">
-                      <p className="font-semibold text-slate-900 break-words leading-relaxed">{ann.content}</p>
+                      <p className="kannada-content font-semibold text-slate-900 break-words leading-relaxed">{ann.content}</p>
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                           ann.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
@@ -4876,7 +4879,7 @@ const res = await fetchAdmin(url, {
                             value={term.title}
                             readOnly={!isSuperAdmin}
                             onChange={(event) => setOfficialTerms((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))}
-                            className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3 read-only:bg-slate-50"
+                            className="kannada-content mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3 read-only:bg-slate-50"
                           />
                         </label>
                         <label className="block text-xs font-semibold text-slate-700">
@@ -4887,7 +4890,7 @@ const res = await fetchAdmin(url, {
                             value={term.description}
                             readOnly={!isSuperAdmin}
                             onChange={(event) => setOfficialTerms((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))}
-                            className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 leading-relaxed read-only:bg-slate-50"
+                            className="kannada-content mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 leading-relaxed read-only:bg-slate-50"
                           />
                         </label>
                         <label className="flex min-h-9 items-center gap-2 text-xs font-semibold text-slate-700">
@@ -4959,7 +4962,7 @@ const res = await fetchAdmin(url, {
                 ) : (
                   <ol className="mt-5 space-y-5">
                     {officialTerms.filter((term) => term.isActive).map((term, index) => (
-                      <li key={term.id} className="text-sm leading-7 text-slate-800">
+                      <li key={term.id} className="kannada-content text-sm leading-7 text-slate-800">
                         {term.title.trim() ? (
                           <h4 className="font-bold text-[#123B78]">{index + 1}. {term.title}</h4>
                         ) : (
@@ -5142,6 +5145,7 @@ const res = await fetchAdmin(url, {
               <div><dt className="text-slate-500">Name</dt><dd className="font-semibold text-slate-900">{selectedCallback.full_name}</dd></div>
               <div><dt className="text-slate-500">Mobile</dt><dd className="font-semibold text-slate-900">{selectedCallback.mobile}</dd></div>
               <div><dt className="text-slate-500">Email</dt><dd className="font-semibold text-slate-900">{selectedCallback.email || '—'}</dd></div>
+              <div><dt className="text-slate-500">Gender</dt><dd className="font-semibold text-slate-900">{selectedCallback.gender || 'Not provided'}</dd></div>
               <div><dt className="text-slate-500">Program of Interest</dt><dd className="font-semibold text-slate-900">{selectedCallback.program_name || 'Not specified'}</dd></div>
               <div><dt className="text-slate-500">Preferred time</dt><dd className="font-semibold text-slate-900">{selectedCallback.preferred_contact_time}</dd></div>
               <div><dt className="text-slate-500">Received</dt><dd className="font-semibold text-slate-900">{new Date(selectedCallback.created_at).toLocaleString('en-IN')}</dd></div>
@@ -5201,6 +5205,10 @@ const res = await fetchAdmin(url, {
               <div className="p-3 bg-slate-50 rounded-xl">
                 <span className="text-slate-500 block">Email</span>
                 <span className="font-bold text-slate-900">{selectedApp.email}</span>
+              </div>
+              <div className="p-3 bg-slate-50 rounded-xl">
+                <span className="text-slate-500 block">Gender</span>
+                <span className="font-bold text-slate-900">{selectedApp.gender || 'Not provided'}</span>
               </div>
               {selectedApp.qualification_category && (
                 <div className="p-3 bg-slate-50 rounded-xl">
@@ -5625,7 +5633,7 @@ const res = await fetchAdmin(url, {
                   required
                   value={editingProgram.title || ''}
                   onChange={(e) => setEditingProgram({ ...editingProgram, title: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-xl"
+                  className="kannada-content w-full px-3 py-2 border rounded-xl"
                 />
               </div>
               <div>

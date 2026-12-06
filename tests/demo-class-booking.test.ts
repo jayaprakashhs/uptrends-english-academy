@@ -21,6 +21,7 @@ test('does not create WhatsApp URLs for empty or invalid phone numbers', () => {
 
 const requestBase = {
   full_name: 'Test Applicant',
+  gender: 'Male',
   mobile: '+91 90000 00000',
   email: 'applicant@example.com',
   program_name: 'General English',
@@ -75,10 +76,19 @@ test('accepts student demo requests with student-specific fields', () => {
   const result = validateDemoClassRequest(requestBase);
   assert.equal(result.valid, true);
   if (result.valid) {
+    assert.equal(result.value.gender, 'Male');
     assert.equal(result.value.qualification_category, 'Student');
     assert.equal(result.value.program_name, 'General English');
     assert.equal(result.value.parent_name, 'Parent Name');
     assert.equal(result.value.school_or_college_name, 'Test College');
+  }
+});
+
+test('requires a supported gender for demo class requests', () => {
+  for (const gender of [undefined, '', 'Prefer not to say']) {
+    const result = validateDemoClassRequest({ ...requestBase, gender });
+    assert.equal(result.valid, false);
+    if (!result.valid) assert.match(result.error, /gender/i);
   }
 });
 
@@ -150,7 +160,33 @@ test('demo booking modal uses the callback Programs data and requires a selectio
   assert.match(modal, /programs\.filter\(\(program\) => program\.is_published\)/);
   assert.match(modal, /placeholder="Select a Program"/);
   assert.match(modal, /name="program_name"[\s\S]*?required/);
+  assert.match(modal, /id="demo-gender"[\s\S]*?placeholder="Select Gender"[\s\S]*?required/);
   assert.match(callback, /programs\.filter\(\(program\) => program\.is_published\)/);
+  assert.match(callback, /id="callback-gender"[\s\S]*?placeholder="Select Gender"[\s\S]*?required/);
+});
+
+test('all public forms use the shared custom Gender dropdown and responsive styling', async () => {
+  const [application, demo, callback, dropdown, css] = await Promise.all([
+    readFile(new URL('../src/pages/ApplyNow.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/DemoClassBookingModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/CallbackModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/PremiumDropdown.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/index.css', import.meta.url), 'utf8'),
+  ]);
+  for (const [source, id] of [
+    [application, 'application-gender'],
+    [demo, 'demo-gender'],
+    [callback, 'callback-gender'],
+  ] as const) {
+    assert.match(source, new RegExp(`id="${id}"[\\s\\S]*?placeholder="Select Gender"[\\s\\S]*?required`));
+    assert.match(source, /options=\{GENDER_OPTIONS\.map\(\(option\) => \(\{ value: option, label: option \}\)\)\}/);
+  }
+  assert.match(dropdown, /ChevronDown/);
+  assert.match(css, /\.premium-dropdown-trigger\.gender-select/);
+  assert.match(css, /\.premium-dropdown-trigger\.gender-select:hover/);
+  assert.match(css, /\.premium-dropdown-trigger\.gender-select:focus-visible/);
+  assert.match(css, /@media \(max-width: 639px\)[\s\S]*?\.premium-dropdown-trigger\.gender-select/);
+  assert.match(css, /\.premium-dropdown-option\.is-selected/);
 });
 
 test('demo request API validates data before touching storage or database', async () => {
@@ -285,6 +321,7 @@ test('stores demo requests separately and sends independent applicant and academ
     const savedRequest = databaseRequests.find(({ url }) => url.includes('/rest/v1/demo_class_requests?'));
     assert.ok(savedRequest);
     assert.equal((savedRequest.body as Record<string, unknown>).status, 'Pending');
+    assert.equal((savedRequest.body as Record<string, unknown>).gender, 'Male');
     assert.equal((savedRequest.body as Record<string, unknown>).program_name, 'General English');
     assert.equal('photo_object_key' in (savedRequest.body as Record<string, unknown>), false);
     assert.equal(databaseRequests.some(({ url }) =>
@@ -306,8 +343,10 @@ test('stores demo requests separately and sends independent applicant and academ
     assert.match(emailMessages[0].html, /Pending/);
     assert.match(emailMessages[0].html, /Test Applicant/);
     assert.match(emailMessages[0].html, /General English/);
+    assert.match(emailMessages[0].html, /Gender[\s\S]*?Male/);
     assert.match(emailMessages[1].html, /New Free Demo Class Request/);
     assert.match(emailMessages[1].html, /Full Name/);
+    assert.match(emailMessages[1].html, /Gender[\s\S]*?Male/);
     assert.match(emailMessages[1].html, /Test Applicant/);
     assert.match(emailMessages[1].html, /Mobile/);
     assert.match(emailMessages[1].html, /applicant@example\.com/);

@@ -1,4 +1,5 @@
 import type { ApplicationQualificationCategory } from '../../application-request';
+import type { Gender } from '../../gender';
 import type { AudienceTag } from '../../audience-tags';
 import type { InstructorSkill } from './instructors';
 
@@ -43,6 +44,7 @@ export interface StudentApplication {
   student_name: string;
   mobile: string;
   email: string;
+  gender?: Gender | null;
   qualification: string;
   qualification_category?: ApplicationQualificationCategory | null;
   parent_phone?: string | null;
@@ -95,6 +97,7 @@ export interface CallbackRequest {
   full_name: string;
   mobile: string;
   email?: string | null;
+  gender?: Gender | null;
   program_name: string | null;
   preferred_contact_time: 'Morning' | 'Afternoon' | 'Evening';
   message?: string | null;

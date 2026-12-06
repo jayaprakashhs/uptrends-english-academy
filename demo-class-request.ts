@@ -1,4 +1,5 @@
 import { normalizeIndianMobileNumber } from './contact-validation';
+import { validateGender, type Gender } from './gender';
 
 export type DemoClassQualificationCategory = 'Student' | 'Graduate' | 'Working';
 
@@ -6,6 +7,7 @@ export interface DemoClassRequestInput {
   full_name: string;
   mobile: string;
   email: string;
+  gender: Gender;
   program_name: string;
   qualification_category: DemoClassQualificationCategory;
   parent_name: string | null;
@@ -59,6 +61,9 @@ export const validateDemoClassRequest = (input: unknown): ValidationResult => {
     return { valid: false, error: 'A demo class request object is required.' };
   }
   const body = input as Record<string, unknown>;
+
+  const gender = validateGender(body.gender);
+  if (!gender.valid) return { valid: false, error: gender.error };
 
   const requiredFields: Array<[string, string, number]> = [
     ['full_name', 'Full name', 150],
@@ -130,6 +135,7 @@ export const validateDemoClassRequest = (input: unknown): ValidationResult => {
       full_name: fullName,
       mobile,
       email,
+      gender: gender.value,
       program_name: programName,
       qualification_category: category,
       parent_name: category === 'Student' ? parentName.value : null,

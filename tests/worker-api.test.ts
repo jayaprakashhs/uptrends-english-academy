@@ -87,6 +87,7 @@ const publicContactSubmissions: Array<{
     table: 'applications',
     body: {
       student_name: 'Test Student',
+      gender: 'Female',
       mobile: '+91 (98765) 43210',
       email: '  STUDENT@EXAMPLE.COM ',
       qualification_category: 'Graduate',
@@ -109,6 +110,7 @@ const publicContactSubmissions: Array<{
     table: 'callback_requests',
     body: {
       full_name: 'Test Student',
+      gender: 'Other',
       mobile: '09876543210',
       email: '  STUDENT@EXAMPLE.COM ',
       preferred_contact_time: 'Morning',
@@ -120,6 +122,7 @@ const publicContactSubmissions: Array<{
     table: 'demo_class_requests',
     body: {
       full_name: 'Test Student',
+      gender: 'Male',
       mobile: '0091 98765 43210',
       email: '  STUDENT@EXAMPLE.COM ',
       program_name: 'General English',
@@ -157,13 +160,15 @@ async function submitPublicContact(
   const applicationReferences: string[] = [];
   const applicationNotifications: Array<Record<string, unknown>> = [];
   const sentEmails: string[] = [];
+  const sentEmailMessages: Array<{ to: string; html: string; text: string }> = [];
 
   globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
     const url = new URL(request.url);
     if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
-      const email = await request.json() as { to: string };
+      const email = await request.json() as { to: string; html: string; text: string };
       sentEmails.push(email.to);
+      sentEmailMessages.push(email);
       return Response.json({ id: `test-email-${sentEmails.length}` });
     }
     if (url.hostname !== 'project.example') throw new Error(`Unexpected test request: ${url.hostname}${url.pathname}`);
@@ -241,7 +246,7 @@ async function submitPublicContact(
         APPLICATION_MEDIA: applicationMedia.binding,
       },
     );
-    return { response, duplicateCheckPayloads, insertedRecords, applicationReferences, applicationMedia, applicationNotifications, sentEmails, errorLogs };
+    return { response, duplicateCheckPayloads, insertedRecords, applicationReferences, applicationMedia, applicationNotifications, sentEmails, sentEmailMessages, errorLogs };
   } finally {
     globalThis.fetch = originalFetch;
     console.error = originalConsoleError;
@@ -1745,6 +1750,7 @@ test('application and gallery uploads use separate native buckets and content me
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           student_name: 'Test Student',
+          gender: 'Male',
           mobile: '9876543210',
           email: 'student@example.com',
           qualification_category: 'Graduate',
@@ -2019,6 +2025,7 @@ test('native R2 upload failures return errors without persisting application or 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           student_name: 'Test Student',
+          gender: 'Male',
           mobile: '9876543210',
           email: 'student@example.com',
           qualification_category: 'Graduate',
@@ -2093,6 +2100,7 @@ test('database write failures clean up uploads from the matching native bucket',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           student_name: 'Test Student',
+          gender: 'Male',
           mobile: '9876543210',
           email: 'student@example.com',
           qualification_category: 'Graduate',
@@ -2243,6 +2251,17 @@ test('public contact submissions normalize contacts without checking callback/de
     assert.equal(result.insertedRecords[0].path, `/rest/v1/${submission.table}`, submission.path);
     assert.equal(result.insertedRecords[0].body.email, 'student@example.com', submission.path);
     assert.equal(result.insertedRecords[0].body.mobile, '9876543210', submission.path);
+    assert.equal(result.insertedRecords[0].body.gender, submission.body.gender, submission.path);
+    if (submission.path === '/api/apply') {
+      assert.equal(result.sentEmailMessages.length, 2);
+      for (const email of result.sentEmailMessages) assert.match(email.text, /Gender: Female/);
+    } else if (submission.path === '/api/demo-class-requests') {
+      assert.equal(result.sentEmailMessages.length, 2);
+      for (const email of result.sentEmailMessages) assert.match(email.text, /Gender: Male/);
+    } else {
+      assert.equal(result.sentEmailMessages.length, 1);
+      assert.match(result.sentEmailMessages[0].text, /Gender: Other/);
+    }
     if (submission.path === '/api/callback-request') {
       assert.equal(result.insertedRecords[0].body.status, 'Pending');
       assert.equal(result.insertedRecords[0].body.full_name, 'Test Student');
@@ -2254,6 +2273,21 @@ test('public contact submissions normalize contacts without checking callback/de
       assert.equal(result.insertedRecords[0].body.status, 'Pending');
       assert.equal('archived_at' in result.insertedRecords[0].body, false);
       assert.equal('archived_by' in result.insertedRecords[0].body, false);
+    }
+  }
+});
+
+test('all public submission APIs reject missing or unsupported gender before writing', async () => {
+  for (const submission of publicContactSubmissions) {
+    for (const gender of [undefined, '', 'Prefer not to say']) {
+      const result = await submitPublicContact(submission.path, {
+        ...submission.body,
+        gender,
+      });
+      assert.equal(result.response.status, 400, `${submission.path} / ${String(gender)}`);
+      assert.match((await result.response.json() as { error: string }).error, /gender/i);
+      assert.equal(result.insertedRecords.length, 0, submission.path);
+      assert.equal(result.applicationMedia.puts.length, 0, submission.path);
     }
   }
 });

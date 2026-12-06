@@ -19,6 +19,7 @@ import {
 } from './application-photo-storage';
 import type { R2BucketBinding } from './worker-r2';
 import { validateDemoClassRequest } from './demo-class-request';
+import { validateGender } from './gender';
 import { getApplicationPrimaryContact, validateApplicationCategoryFields } from './application-request';
 import {
   isValidContactEmail,
@@ -855,6 +856,7 @@ const buildApprovalEmail = (
       details: [
         { label: 'Student ID', value: student.student_id },
         { label: 'Program', value: student.program_name },
+        { label: 'Gender', value: typeof student.gender === 'string' && student.gender ? student.gender : 'Not provided' },
       ],
       ...(joiningInformation ? {
         joiningInformation: {
@@ -1462,6 +1464,9 @@ const generatePdfFromSnapshot = async (
         qualificationCategory: ['Student', 'Graduate', 'Working'].includes(application.qualification_category)
           ? application.qualification_category
           : null,
+        gender: application.gender === 'Male' || application.gender === 'Female' || application.gender === 'Other'
+          ? application.gender
+          : null,
         qualification: application.qualification || '',
         programName: application.program_name || '',
         email: application.email || '',
@@ -1592,10 +1597,10 @@ const READ_COLUMNS = {
   reviews: 'id,author_name,rating,review_text,source,is_published,created_at,updated_at',
   media: 'id,media_type,title,caption,r2_object_key,media_url,youtube_url,youtube_video_id,cover_image_url,alt_text,audience_tag,is_published,display_order,created_at,updated_at',
   faqs: 'id,question,answer,is_published,display_order,created_at,updated_at',
-  applications: 'id,application_reference,student_id,student_name,mobile,email,qualification,qualification_category,parent_phone,parent_email,school_name,college_name,occupation,place,city,program_id,program_name,date_of_birth,address,photo_object_key,photo_data_url,message,status,approved_by_name,approved_at,joining_information,created_at',
-  demoClassRequests: 'id,full_name,mobile,email,program_name,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at',
+  applications: 'id,application_reference,student_id,student_name,mobile,email,gender,qualification,qualification_category,parent_phone,parent_email,school_name,college_name,occupation,place,city,program_id,program_name,date_of_birth,address,photo_object_key,photo_data_url,message,status,approved_by_name,approved_at,joining_information,created_at',
+  demoClassRequests: 'id,full_name,mobile,email,gender,program_name,qualification_category,parent_name,school_or_college_name,college_name,profession,educational_qualification,date_of_birth,address,city,additional_information,status,internal_notes,created_at',
   notifications: 'id,application_id,notification_type,recipient_email,status,provider_message_id,error_message,pdf_attached,sent_at,created_at,updated_at,official_document_issuance_id',
-  callbacks: 'id,full_name,mobile,email,program_name,preferred_contact_time,message,consent,status,internal_notes,created_at,updated_at',
+  callbacks: 'id,full_name,mobile,email,gender,program_name,preferred_contact_time,message,consent,status,internal_notes,created_at,updated_at',
   profiles: 'id,email,full_name,role,is_active,created_at,updated_at',
 } as const;
 
@@ -2016,8 +2021,9 @@ const createAnnouncement = async (request: Request, env: Env): Promise<Response>
   if (isResponse(auth)) return auth;
   const body = await parseJson(request);
   if (isResponse(body)) return body;
-  const content = requiredString(body.content, 'content', 4000);
-  if (isResponse(content)) return content;
+  if (typeof body.content !== 'string' || !body.content.trim()) return errorResponse('content is required.', 400);
+  if (body.content.length > 4000) return errorResponse('content must be 4000 characters or fewer.', 400);
+  const content = body.content;
   if (body.is_active !== undefined && typeof body.is_active !== 'boolean') return errorResponse('is_active must be a boolean.', 400);
   if (body.display_order !== undefined && !Number.isInteger(body.display_order)) return errorResponse('display_order must be an integer.', 400);
   if (body.button_action !== undefined && body.button_action !== null &&
@@ -2049,8 +2055,9 @@ const updateAnnouncement = async (request: Request, env: Env, id: string): Promi
   if (isResponse(body)) return body;
   const updates: Record<string, unknown> = {};
   if (body.content !== undefined) {
-    const content = requiredString(body.content, 'content', 4000);
-    if (isResponse(content)) return content;
+    if (typeof body.content !== 'string' || !body.content.trim()) return errorResponse('content is required.', 400);
+    if (body.content.length > 4000) return errorResponse('content must be 4000 characters or fewer.', 400);
+    const content = body.content;
     updates.content = content;
   }
   if (body.is_active !== undefined) {
@@ -2516,6 +2523,9 @@ const submitApplication = async (request: Request, env: Env): Promise<Response> 
     if (isResponse(value)) return value;
     fields[field] = value;
   }
+  const gender = validateGender(body.gender);
+  if (!gender.valid) return errorResponse(gender.error, 400);
+  fields.gender = gender.value;
   if (body.privacy_consent !== true) return errorResponse('Privacy consent is required to process your application.', 400);
 
   const categoryFields = validateApplicationCategoryFields(body);
@@ -2656,6 +2666,7 @@ const submitApplication = async (request: Request, env: Env): Promise<Response> 
       referenceNumber: applicationReference,
       details: [
         { label: 'Program', value: fields.program_name },
+        { label: 'Gender', value: fields.gender },
         { label: 'Application Reference', value: applicationReference },
       ],
     },
@@ -2672,6 +2683,7 @@ const submitApplication = async (request: Request, env: Env): Promise<Response> 
       referenceNumber: applicationReference,
       details: [
         { label: 'Student', value: fields.student_name },
+        { label: 'Gender', value: fields.gender },
         { label: 'Program', value: fields.program_name },
         { label: 'Mobile', value: fields.mobile },
         { label: 'Email', value: fields.email },
@@ -2775,6 +2787,7 @@ const submitDemoClassRequest = async (request: Request, env: Env): Promise<Respo
         actionMessage: 'Our team will contact you soon to discuss the demo class schedule and next steps.',
         details: [
           { label: 'Program', value: program_name },
+          { label: 'Gender', value: requestRecord.gender },
           { label: 'Qualification / Course', value: educational_qualification },
           { label: 'Request Date', value: requestDate },
         ],
@@ -2802,6 +2815,8 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
   const body = await parseJson(request);
   if (isResponse(body)) return body;
   if (body.consent !== true) return errorResponse('Consent is required to submit this request.', 400);
+  const gender = validateGender(body.gender);
+  if (!gender.valid) return errorResponse(gender.error, 400);
   const supabase = getSupabaseClient(env, true, 'callbacks.submit');
   if (!supabase) return errorResponse('Callback requests are unavailable because Supabase is not configured.', 503);
 
@@ -2827,6 +2842,7 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
     full_name: fullName,
     mobile: normalizedMobile,
     email: normalizedEmail,
+    gender: gender.value,
     program_name: programName || 'General Inquiry',
     preferred_contact_time: preferredTime,
     message,
@@ -4013,6 +4029,27 @@ const validateOfficialTerms = (value: unknown): OfficialTermAndCondition[] | Res
   return terms;
 };
 
+const getPublicOfficialDocumentTerms = async (
+  env: Env,
+): Promise<Response> => {
+  const supabase = getSupabaseClient(env, false, 'public.official_document_terms.read');
+  if (!supabase) return json({ termsAndConditions: [] });
+  const { data, error } = await supabase
+    .from('official_document_settings')
+    .select('document_data, updated_at')
+    .eq('setting_key', 'admission_approval')
+    .maybeSingle();
+  if (error) return errorResponse('Unable to load Terms & Conditions.', 503);
+  const settings = mergeOfficialDocumentSettings(data?.document_data ?? DEFAULT_OFFICIAL_DOCUMENT_SETTINGS);
+  if (!settings) return errorResponse('Saved official document settings are invalid.', 500);
+  return json({
+    termsAndConditions: settings.termsAndConditions
+      .filter((term) => term.isActive)
+      .sort((left, right) => left.displayOrder - right.displayOrder),
+    updated_at: data?.updated_at ?? null,
+  });
+};
+
 const getOfficialDocumentTerms = async (
   request: Request,
   env: Env,
@@ -4850,6 +4887,9 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const supabase = getSupabaseClient(env, false, 'public.announcements.read');
       return supabase ? readTable(supabase, 'announcements', READ_COLUMNS.announcements, { publishedColumn: 'is_active', orderColumn: 'display_order' }) : errorResponse('Supabase is not configured.', 503);
     }
+    if (pathname === '/api/terms-and-conditions' && method === 'GET') {
+      return getPublicOfficialDocumentTerms(env);
+    }
     if (pathname === '/api/media' && method === 'GET') {
       const supabase = getSupabaseClient(env, false, 'public.media.read');
       return supabase ? readTable(supabase, 'media_items', READ_COLUMNS.media, { publishedColumn: 'is_published', orderColumn: 'display_order' }) : errorResponse('Supabase is not configured.', 503);
@@ -5099,6 +5139,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         '/api/system-status': ['GET'],
         '/api/programs': ['GET'],
         '/api/announcements': ['GET'],
+        '/api/terms-and-conditions': ['GET'],
         '/api/media': ['GET'],
         '/api/faqs': ['GET'],
         '/api/branding': ['GET'],

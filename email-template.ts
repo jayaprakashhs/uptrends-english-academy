@@ -65,6 +65,7 @@ const formFieldLabel = (key: string): string => {
   const labelOverrides: Record<string, string> = {
     email: 'Email Address',
     mobile: 'Mobile Number',
+    gender: 'Gender',
     program_name: 'Program of Interest',
   };
   if (labelOverrides[key]) return labelOverrides[key];
@@ -103,6 +104,7 @@ export const demoClassRequestEmailDetails = (
     ['full_name', 'Full Name'],
     ['mobile', 'Mobile Number'],
     ['email', 'Email Address'],
+    ['gender', 'Gender'],
     ['program_name', 'Program of Interest'],
     ['qualification_category', 'Qualification Category'],
   ];

@@ -22,6 +22,7 @@ import {
   normalizeEmailSettings,
 } from './email-settings';
 import { isAudienceTag } from './audience-tags';
+import { validateGender } from './gender';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -769,6 +770,25 @@ app.get('/api/announcements', async (req, res) => {
   }
 });
 
+app.get('/api/terms-and-conditions', async (req, res) => {
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('official_document_settings')
+      .select('document_data, updated_at')
+      .eq('setting_key', 'admission_approval')
+      .maybeSingle();
+    if (!error && data?.document_data) {
+      const terms = Array.isArray(data.document_data.termsAndConditions)
+        ? data.document_data.termsAndConditions
+          .filter((term: any) => term?.isActive)
+          .sort((left: any, right: any) => left.displayOrder - right.displayOrder)
+        : [];
+      return res.json({ termsAndConditions: terms, updated_at: data.updated_at ?? null });
+    }
+  }
+  res.json({ termsAndConditions: [] });
+});
+
 app.get('/api/admin/programs', async (req, res) => {
   const admin = await requireAdminAuth(req, res, 'admin');
   if (!admin) return;
@@ -1494,13 +1514,17 @@ app.post('/api/approve-application', dispatchWorkerApi);
 // POST Callback Request (Public)
 app.post('/api/callback-request', async (req, res) => {
   try {
-    const { full_name, mobile, email, program_name, preferred_contact_time, message, consent } = req.body;
+    const { full_name, mobile, email, gender: rawGender, program_name, preferred_contact_time, message, consent } = req.body;
 
     if (!full_name || !mobile || !preferred_contact_time) {
       return res.status(400).json({ error: 'Full name, mobile number, and preferred contact time are required.' });
     }
     if (consent !== true) {
       return res.status(400).json({ error: 'Consent is required to submit this request.' });
+    }
+    const gender = validateGender(rawGender);
+    if (!gender.valid) {
+      return res.status(400).json({ error: gender.error });
     }
     if (typeof mobile !== 'string' || (email !== null && email !== undefined && typeof email !== 'string')) {
       return res.status(400).json({ error: 'Enter a valid email address and Indian mobile number.' });
@@ -1516,6 +1540,7 @@ app.post('/api/callback-request', async (req, res) => {
       full_name,
       mobile: normalizedMobile,
       email: normalizedEmail,
+      gender: gender.value,
       program_name: program_name || 'General Inquiry',
       preferred_contact_time,
       message: message || null,

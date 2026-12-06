@@ -4,6 +4,8 @@ import { isValidContactEmail, normalizeIndianMobileNumber } from '../../contact-
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
 import type { Program } from '../types';
 import { RequiredMark } from './RequiredMark';
+import { PremiumDropdown } from './PremiumDropdown';
+import { GENDER_OPTIONS, validateGender, type Gender } from '../../gender';
 
 interface CallbackModalProps {
   isOpen: boolean;
@@ -25,6 +27,8 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
+  const [gender, setGender] = useState<Gender | ''>('');
+  const [genderError, setGenderError] = useState<string | null>(null);
   const [programName, setProgramName] = useState('');
   const [preferredTime, setPreferredTime] = useState<'Morning' | 'Afternoon' | 'Evening'>('Morning');
   const [message, setMessage] = useState('');
@@ -60,6 +64,12 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const genderValidation = validateGender(gender);
+    setGenderError(genderValidation.valid ? null : genderValidation.error);
+    if (!genderValidation.valid) {
+      setError(genderValidation.error);
+      return;
+    }
 
     if (!programName || !availablePrograms.some((program) => program.title === programName)) {
       setError('Please select an available program.');
@@ -103,6 +113,7 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
           full_name: fullName,
           mobile,
           email,
+          gender: genderValidation.value,
           program_name: programName,
           preferred_contact_time: preferredTime,
           message,
@@ -232,6 +243,32 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
                   />
                   <ContactValidationMessage id="callback-email-validation" state={contactValidation.emailCheck} />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="callback-gender" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Gender <RequiredMark />
+                </label>
+                <PremiumDropdown
+                  id="callback-gender"
+                  name="gender"
+                  aria-label="Gender"
+                  aria-invalid={Boolean(genderError)}
+                  aria-describedby="callback-gender-error"
+                  value={gender}
+                  onChange={(value) => {
+                    const selectedGender = validateGender(value);
+                    setGender(selectedGender.valid ? selectedGender.value : '');
+                    setGenderError(null);
+                    setError(null);
+                  }}
+                  onInvalid={() => setGenderError('Gender is required.')}
+                  required
+                  placeholder="Select Gender"
+                  className="mt-1 w-full gender-select"
+                  options={GENDER_OPTIONS.map((option) => ({ value: option, label: option }))}
+                />
+                {genderError && <p id="callback-gender-error" role="alert" className="mt-1 text-[11px] font-medium text-rose-700">{genderError}</p>}
               </div>
 
               <div>

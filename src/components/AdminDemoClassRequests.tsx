@@ -26,6 +26,7 @@ interface DemoClassRequest {
   full_name: string;
   mobile: string;
   email: string;
+  gender?: string | null;
   program_name: string | null;
   qualification_category: 'Student' | 'Graduate' | 'Working';
   parent_name: string | null;
@@ -405,7 +406,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <tr key={request.id} className="align-top transition-colors hover:bg-orange-50/40">
                       <td className="px-5 py-4">
                         <p className="font-bold text-[#0B1F4D]">{request.full_name}</p>
-                        <p className="mt-1 text-xs text-slate-500">{request.qualification_category} · {request.city}</p>
+                        <p className="mt-1 text-xs text-slate-500">{request.qualification_category} · Gender: {request.gender || 'Not provided'} · {request.city}</p>
                       </td>
                       <td className="max-w-56 px-4 py-4 text-xs">
                         <div className="flex items-center gap-1.5">
@@ -477,7 +478,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                 <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                   <div className="min-w-0">
                     <h2 className="break-words font-bold text-[#0B1F4D]">{request.full_name}</h2>
-                    <p className="mt-1 text-xs text-slate-500">{request.qualification_category} · {request.city}</p>
+                    <p className="mt-1 text-xs text-slate-500">{request.qualification_category} · Gender: {request.gender || 'Not provided'} · {request.city}</p>
                   </div>
                   <div className="w-32 shrink-0 space-y-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
                     <span className="block">Status</span>
@@ -516,6 +517,7 @@ export const AdminDemoClassRequests: React.FC<AdminDemoClassRequestsProps> = ({
                     <GraduationCap className="h-4 w-4 shrink-0 text-orange-600" aria-hidden="true" />
                     <span><span className="font-semibold">Program of Interest: {request.program_name || 'Not specified'}</span><span className="mt-0.5 block text-slate-600">{request.educational_qualification}</span><span className="mt-0.5 block text-slate-500">{request.profession || request.college_name || request.school_or_college_name || '—'}</span></span>
                   </p>
+                  <p className="text-slate-700"><span className="font-semibold">Gender: </span>{request.gender || 'Not provided'}</p>
                   <p className="flex items-start gap-2 text-slate-600">
                     <CalendarDays className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
                     <span>Submitted {formatDate(request.created_at)}</span>

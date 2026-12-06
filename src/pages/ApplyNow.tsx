@@ -14,6 +14,7 @@ import { isValidContactEmail, normalizeIndianMobileNumber } from '../../contact-
 import { ContactValidationMessage, useContactDuplicateValidation } from '../hooks/useContactDuplicateValidation';
 import { PremiumDropdown } from '../components/PremiumDropdown';
 import { RequiredMark } from '../components/RequiredMark';
+import { GENDER_OPTIONS, validateGender, type Gender } from '../../gender';
 
 const applicationBenefits = [
   {
@@ -63,6 +64,8 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
 
   // Form states
   const [studentName, setStudentName] = useState('');
+  const [gender, setGender] = useState<Gender | ''>('');
+  const [genderError, setGenderError] = useState<string | null>(null);
   const [qualificationCategory, setQualificationCategory] = useState<ApplicationQualificationCategory | ''>('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
@@ -228,6 +231,12 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    const genderValidation = validateGender(gender);
+    setGenderError(genderValidation.valid ? null : genderValidation.error);
+    if (!genderValidation.valid) {
+      setErrorMessage(genderValidation.error);
+      return;
+    }
     setCategoryValidationAttempted(true);
     const categoryFields = validateCategoryFields();
     setCategoryErrors(categoryFields.valid ? {} : categoryFields.errors);
@@ -295,6 +304,7 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           student_name: studentName,
+          gender: genderValidation.value,
           mobile: applicationContact.mobile,
           email: applicationContact.email,
           ...categoryFields.value,
@@ -469,6 +479,34 @@ export const ApplyNow: React.FC<ApplyNowProps> = ({
                     placeholder="Enter student's legal name"
                     className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                   />
+                </div>
+
+                <div>
+                  <label htmlFor="application-gender" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Gender <RequiredMark />
+                  </label>
+                  <PremiumDropdown
+                    id="application-gender"
+                    name="gender"
+                    required
+                    value={gender}
+                    onChange={(value) => {
+                      const selectedGender = validateGender(value);
+                      setGender(selectedGender.valid ? selectedGender.value : '');
+                      setGenderError(null);
+                    }}
+                    onInvalid={() => setGenderError('Gender is required.')}
+                    aria-invalid={Boolean(genderError)}
+                    aria-describedby="application-gender-error"
+                    className="mt-1 w-full gender-select"
+                    placeholder="Select Gender"
+                    options={GENDER_OPTIONS.map((option) => ({ value: option, label: option }))}
+                  />
+                  {genderError && (
+                    <p id="application-gender-error" role="alert" className="mt-1 text-[11px] font-medium text-rose-700">
+                      {genderError}
+                    </p>
+                  )}
                 </div>
 
                 <div>

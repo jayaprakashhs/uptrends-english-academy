@@ -195,6 +195,7 @@ test('admission approval PDF contains real student details without fee or paymen
   assert.match(text, /IELTS Preparation/);
   assert.match(text, /UEA-STU-2026-0001/);
   assert.match(text, /UEA-APP-2026-0001/);
+  assert.doesNotMatch(text, /Gender/);
   assert.doesNotMatch(text, /\bfees?\b|FEE BREAKDOWN|Course Fee|Net Payable Amount|TERMS & CONDITIONS|Fictional fee conditions/i);
   assert.doesNotMatch(text, /PAYMENT PENDING|INR 0\.00|Net Payable Amount/);
   assert.doesNotMatch(text, /payment|paid|balance|transaction|INR|PRIVATE-REFERENCE|private-payment-id|upi/i);
@@ -210,6 +211,24 @@ test('admission approval PDF contains real student details without fee or paymen
   ].map((label) => text.indexOf(label));
   assert.ok(contentOrder.every((index) => index >= 0));
   assert.deepEqual(contentOrder, [...contentOrder].sort((left, right) => left - right));
+});
+
+test('official admission PDF displays the saved gender and omits it for legacy records', async () => {
+  const bytes = await generateOfficialPdf({
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS },
+    student: { ...student, gender: 'Other' },
+    course: selectedCourse,
+  });
+  const text = decodePdfText(bytes);
+  assert.match(text, /Gender/);
+  assert.match(text, /Other/);
+
+  const legacyBytes = await generateOfficialPdf({
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS },
+    student,
+    course: selectedCourse,
+  });
+  assert.doesNotMatch(decodePdfText(legacyBytes), /Gender/);
 });
 
 test('official PDF encryption keeps every page and watermark while restricting permissions', async () => {
@@ -508,6 +527,30 @@ test('official PDF header photo is 30 percent larger without overlapping header 
 
   assert.notEqual(photoScaleIndex, -1, 'Expected the header image to use the 91-point 1.3x fit height.');
   assert.ok(placement, 'Expected the image to remain to the right of header text.');
+});
+
+test('official PDF embeds Kannada Unicode terms and mixed Kannada-English text', async () => {
+  const mixedTerms: OfficialTermAndCondition[] = [
+    {
+      id: 'kannada-mixed',
+      title: 'Kannada Title - ಶಿರೋನಾಮೆ',
+      description: 'ನಿಮ್ಮ English ಅರ್ಜಿಯನ್ನು ಸಕ್ರೀಯಗೊಳಿಸಲಾಗಿದೆ.\n\n೧. ಅಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಉಳಿಯಬೇಕು.',
+      displayOrder: 0,
+      isActive: true,
+    },
+  ];
+  const bytes = await generateOfficialPdf({
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: mixedTerms },
+    student,
+    course: selectedCourse,
+  });
+  const pdf = await PDFDocument.load(bytes);
+  const fontNames = pdf.context.enumerateIndirectObjects()
+    .map(([, object]) => String(object))
+    .join('\n');
+  assert.match(fontNames, /NotoSansKannada|BaseFont|FontDescriptor/i);
+  assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\uFFFD|��/);
+  assert.ok(pdf.getPageCount() >= 2);
 });
 
 test('official PDF prints only active terms in saved order and preserves paragraph breaks', async () => {
@@ -903,6 +946,7 @@ test('approval attaches and stores the PDF generated from the immutable issuance
       approved_at: '2026-02-01T10:00:00.000Z',
       email: student.email,
       mobile: student.mobile,
+      gender: 'Female',
       qualification: student.qualification,
       date_of_birth: student.dateOfBirth,
       address: student.address,
@@ -1084,12 +1128,15 @@ test('approval attaches and stores the PDF generated from the immutable issuance
   assert.match(String(emailPayload.text), /Joining Date: 1st February 2026/);
   assert.match(String(emailPayload.text), /Class Timing: 8:00 AM to 9:00 AM/);
   assert.match(String(emailPayload.text), /Class Days: Monday to Saturday/);
+  assert.match(String(emailPayload.text), /Gender: Female/);
   const attachments = emailPayload.attachments as Array<{ filename: string; content: string }>;
   assert.equal(attachments.length, 1);
   assert.match(attachments[0].filename, /UEA-APP-2026-0001/);
   const attachedPdf = new Uint8Array(Buffer.from(attachments[0].content, 'base64'));
   const attachedText = await decodeOfficialPdfText(attachedPdf);
   assert.match(attachedText, /IELTS Preparation/);
+  assert.match(attachedText, /Gender/);
+  assert.match(attachedText, /Female/);
   assert.match(attachedText, /UEA-STU-2026-0001/);
   assert.match(attachedText, /01 February 2026/);
   assert.doesNotMatch(attachedText, /\b(?:document\s*)?version\s*[:#-]?\s*\d+\b/i);

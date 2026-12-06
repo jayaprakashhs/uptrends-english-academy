@@ -147,6 +147,7 @@ test('escapes dynamic email content and emits a plain-text alternative', () => {
 test('builds notification details from submitted fields with readable labels and empty-value handling', () => {
   const details = submittedFormDetails({
     full_name: 'Taylor Student',
+    gender: 'Female',
     program_name: 'Spoken English',
     qualification_category: 'Student',
     parent_name: 'Parent Name',
@@ -157,6 +158,7 @@ test('builds notification details from submitted fields with readable labels and
   const email = renderBrandedEmail({ title: 'New Request', details });
 
   assert.match(email.text, /Full Name: Taylor Student/);
+  assert.match(email.text, /Gender: Female/);
   assert.match(email.text, /Program of Interest: Spoken English/);
   assert.match(email.text, /Qualification Category: Student/);
   assert.match(email.text, /Parent Name: Parent Name/);
@@ -187,6 +189,7 @@ test('builds academy demo request details using only the selected qualification 
     ['Full Name', 'Taylor Example'],
     ['Mobile Number', '+91 90000 00000'],
     ['Email Address', 'taylor@example.com'],
+    ['Gender', 'Other'],
     ['Program of Interest', 'Spoken English'],
     ['Educational Qualification / Course', 'B.Com'],
     ['Date of Birth', '2000-01-01'],
@@ -200,6 +203,7 @@ test('builds academy demo request details using only the selected qualification 
       full_name: 'Taylor Example',
       mobile: '+91 90000 00000',
       email: 'taylor@example.com',
+      gender: 'Other',
       program_name: 'Spoken English',
       qualification_category: category,
       parent_name: 'Parent Example',
