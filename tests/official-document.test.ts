@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import {
   PDFDict,
@@ -31,6 +31,45 @@ const photoKey = 'applications/dddddddd-dddd-4ddd-8ddd-dddddddddddd.png';
 const pngBytes = Uint8Array.from(
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XQAAAAASUVORK5CYII=', 'base64'),
 );
+const rgbaPng = (width: number, height: number, pixels: Array<[number, number, number, number]>): Uint8Array => {
+  const crc32 = (bytes: Uint8Array): number => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array): Buffer => {
+    const typeBytes = Buffer.from(type);
+    const contents = Buffer.concat([typeBytes, Buffer.from(data)]);
+    const result = Buffer.alloc(contents.length + 8);
+    result.writeUInt32BE(data.length, 0);
+    contents.copy(result, 4);
+    result.writeUInt32BE(crc32(contents), contents.length + 4);
+    return result;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const scanlines = Buffer.alloc(height * (width * 4 + 1));
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const pixel = pixels[y * width + x];
+      for (let channel = 0; channel < 4; channel += 1) {
+        scanlines[y * (width * 4 + 1) + 1 + x * 4 + channel] = pixel[channel];
+      }
+    }
+  }
+  return Uint8Array.from(Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(scanlines)),
+    chunk('IEND', new Uint8Array()),
+  ]));
+};
 
 const student: OfficialStudent = {
   fullName: 'Test Learner',
@@ -350,7 +389,7 @@ test('official PDF encryption keeps every page and watermark while restricting p
     },
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+    assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
   });
   const originalPdf = await PDFDocument.load(originalBytes);
   const protectedBytes = await protectOfficialPdf(originalBytes, ownerPassword);
@@ -421,7 +460,7 @@ test('official PDF uses branded header and footer and omits a missing-photo plac
     },
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+    assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
   });
   const pdf = await PDFDocument.load(bytes);
   const text = decodePdfText(bytes);
@@ -467,7 +506,7 @@ test('official PDF footer reuses the configured social links as clickable annota
   }
 });
 
-test('official PDF embeds the configured logo only when logo display is enabled', async () => {
+test('official PDF embeds the header logo only when logo display is enabled', async () => {
   const bytes = await generateOfficialPdf({
     settings: {
       ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
@@ -475,9 +514,20 @@ test('official PDF embeds the configured logo only when logo display is enabled'
     },
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+    assets: { headerLogo: { bytes: pngBytes, mime: 'image/png' } },
   });
   assert.match(Buffer.from(bytes).toString('latin1'), /\/Subtype\s*\/Image/);
+
+  const hiddenLogoBytes = await generateOfficialPdf({
+    settings: {
+      ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+      layout: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS.layout, showLogo: false },
+    },
+    student,
+    course: selectedCourse,
+    assets: { headerLogo: { bytes: pngBytes, mime: 'image/png' } },
+  });
+  assert.doesNotMatch(Buffer.from(hiddenLogoBytes).toString('latin1'), /\/Subtype\s*\/Image/);
 });
 
 test('official PDF renders the logo without a backdrop and aligns its padded artwork with the heading', async () => {
@@ -485,7 +535,7 @@ test('official PDF renders the logo without a backdrop and aligns its padded art
     settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+    assets: { headerLogo: { bytes: pngBytes, mime: 'image/png' } },
   });
   const pdf = await PDFDocument.load(bytes);
   const imageObjects = pdf.context.enumerateIndirectObjects()
@@ -527,7 +577,7 @@ test('official PDF draws a centered translucent logo watermark behind content on
     },
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: pngBytes, mime: 'image/png' } },
+    assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
   });
   const pdf = await PDFDocument.load(bytes);
   const graphicsStateObjects = pdf.context.enumerateIndirectObjects()
@@ -565,7 +615,7 @@ test('official PDF still generates when the configured logo image cannot be embe
     settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
     student,
     course: selectedCourse,
-    assets: { logo: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } },
+    assets: { watermark: { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' } },
   });
 
   const pdf = await PDFDocument.load(bytes);
@@ -588,7 +638,7 @@ test('official PDF header keeps the exact academy name on one line beside the ri
     student,
     course: selectedCourse,
     assets: {
-      logo: { bytes: pngBytes, mime: 'image/png' },
+      headerLogo: { bytes: pngBytes, mime: 'image/png' },
       graphic: { bytes: pngBytes, mime: 'image/png' },
     },
   });
@@ -970,6 +1020,7 @@ test('official PDF preview loads the latest saved terms and settings without que
     if (url.pathname.endsWith('/official_document_settings')) {
       return Response.json([{ document_data: savedSettings }]);
     }
+    if (url.pathname.endsWith('/site_branding')) return Response.json([{}]);
     throw new Error(`Preview must not query student records: ${url.pathname}`);
   }, async () => {
     const response = await handleApiRequest(
@@ -1047,7 +1098,89 @@ test('official PDF preview uses the currently saved branding favicon as its wate
   assert.deepEqual(fetchedFaviconKeys, faviconKeys);
 });
 
-test('official PDF preview still generates when its saved logo asset is unavailable', async () => {
+test('official PDF preview and download embed the saved main logo and favicon independently', async () => {
+  const mainLogoUrl = 'https://branding.example/main-logo.png';
+  const faviconKey = 'branding/33333333-3333-4333-8333-333333333333.png';
+  const mainLogoPng = rgbaPng(2, 1, [[230, 40, 20, 180], [255, 180, 20, 255]]);
+  const faviconPng = rgbaPng(1, 2, [[20, 80, 220, 220], [20, 150, 240, 140]]);
+  const fetchedLogoUrls: string[] = [];
+  const fetchedFaviconKeys: string[] = [];
+  const env = makeWorkerEnv({
+    CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
+    PUBLIC_MEDIA: {
+      get: async (key: string) => {
+        fetchedFaviconKeys.push(key);
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(faviconPng);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'image/png' },
+        };
+      },
+      put: async () => undefined,
+      delete: async () => undefined,
+      list: async () => ({ objects: [] }),
+    },
+  });
+  await withAdminFetch('super_admin', async (_request, url) => {
+    if (url.pathname.endsWith('/official_document_settings')) {
+      return Response.json([{ document_data: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS }]);
+    }
+    if (url.pathname.endsWith('/site_branding')) {
+      return url.searchParams.get('select') === 'favicon_url'
+        ? Response.json([{ favicon_url: `https://pub-assets.r2.dev/${faviconKey}` }])
+        : Response.json([{ logo_url: mainLogoUrl }]);
+    }
+    if (url.hostname === 'branding.example') {
+      fetchedLogoUrls.push(url.toString());
+      return new Response(Buffer.from(mainLogoPng), { headers: { 'Content-Type': 'image/png' } });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  }, async () => {
+    for (const download of [false, true]) {
+      const response = await handleApiRequest(
+        authorizedRequest('/api/admin/official-document/preview', 'POST', { download }),
+        env,
+      );
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('Content-Disposition') || '', download ? /attachment/ : /inline/);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const pdf = await PDFDocument.load(bytes);
+      const imageObjects = pdf.context.enumerateIndirectObjects()
+        .filter(([, object]) => /\/Subtype\s*\/Image/.test(object.toString()));
+      const colorImagesWithTransparency = imageObjects
+        .filter(([, object]) => /\/SMask\b/.test(object.toString()));
+      const imageDimensions = colorImagesWithTransparency.map(([, object]) => {
+        const definition = object.toString();
+        return [
+          Number(definition.match(/\/Width\s+(\d+)/)?.[1]),
+          Number(definition.match(/\/Height\s+(\d+)/)?.[1]),
+        ];
+      });
+      const pageCommands = decodePageStreams(pdf, 0);
+
+      assert.equal(colorImagesWithTransparency.length, 2,
+        `Expected separate transparent header-logo and watermark images: ${imageObjects.map(([, object]) => object.toString()).join(' | ')}`);
+      const imageScales = [...pageCommands.matchAll(/([\d.]+) 0 0 ([\d.]+) 0 0 cm/g)]
+        .map((match) => Number(match[1]) / Number(match[2]));
+      assert.ok(imageScales.some((ratio) => Math.abs(ratio - 2) < 0.001));
+      assert.ok(imageScales.some((ratio) => Math.abs(ratio - 0.5) < 0.001));
+      assert.deepEqual(imageDimensions.sort((left, right) => left[0] - right[0]), [[1, 2], [2, 1]]);
+      assert.match(pageCommands, /\/GS-\d+\s+gs[\s\S]*?\/Image-\d+\s+Do/);
+      assert.match(pageCommands, /1 0 0 1 33 [\d.]+ cm[\s\S]*?\/Image-\d+\s+Do/);
+      assert.ok(pdf.context.enumerateIndirectObjects()
+        .some(([, object]) => /\/ca\s+0\.1\b/.test(object.toString())));
+    }
+  });
+
+  assert.deepEqual(fetchedLogoUrls, [mainLogoUrl, mainLogoUrl]);
+  assert.deepEqual(fetchedFaviconKeys, [faviconKey, faviconKey]);
+});
+
+test('official PDF preview ignores the legacy PDF logo asset when branding images are unavailable', async () => {
   const logoKey = 'official-document-assets/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.png';
   let r2Reads = 0;
   const savedSettings = {
@@ -1058,6 +1191,7 @@ test('official PDF preview still generates when its saved logo asset is unavaila
     if (url.pathname.endsWith('/official_document_settings')) {
       return Response.json([{ document_data: savedSettings }]);
     }
+    if (url.pathname.endsWith('/site_branding')) return Response.json([{}]);
     throw new Error(`Unexpected Supabase request: ${url.pathname}`);
   }, async () => {
     const response = await handleApiRequest(
@@ -1065,7 +1199,6 @@ test('official PDF preview still generates when its saved logo asset is unavaila
       makeWorkerEnv({
         APPLICATION_MEDIA: {
           get: async (key: string) => {
-            assert.equal(key, logoKey);
             r2Reads += 1;
             return null;
           },
@@ -1079,7 +1212,7 @@ test('official PDF preview still generates when its saved logo asset is unavaila
     assert.match(decodePdfText(bytes), /PREVIEW ONLY - NOT AN OFFICIAL STUDENT DOCUMENT/);
     assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\/Subtype\s*\/Image/);
   });
-  assert.equal(r2Reads, 1);
+  assert.equal(r2Reads, 0);
 });
 
 test('official document terms migration restricts atomic JSON updates to the Worker service role', async () => {
@@ -1817,7 +1950,7 @@ test('approval records a failed delivery without exposing an automatic retry end
   assert.equal(attemptWrites[1].body.result, 'failure');
   assert.equal(attemptWrites[1].body.failure_code, 'Temporary provider failure.');
   assert.deepEqual(uploadedPdfs, [`official-documents/${applicationId}/v1-${issuance.id}.pdf`]);
-  assert.ok(assetReads.includes(logoKey));
+  assert.equal(assetReads.includes(logoKey), false, 'The legacy PDF logo must not replace the branding favicon.');
   assert.equal(deliveryStatus, 'Failed');
   assert.ok(storedPdf);
   const savedPdfText = await decodeOfficialPdfText(storedPdf);
@@ -2053,7 +2186,7 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(audit.body.attempted_by, userId);
   }
   assert.ok(assetReads.includes(photoKey));
-  assert.ok(assetReads.includes(logoKey));
+  assert.equal(assetReads.includes(logoKey), false, 'The legacy PDF logo must not replace the branding favicon.');
   for (const email of emailPayloads) {
     assert.equal(email.to, student.email);
     const attachments = email.attachments as Array<{ content: string }>;
