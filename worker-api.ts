@@ -1,7 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
-  containsKannadaText,
   generateOfficialPdf,
   isValidOfficialDocumentSettings,
   mergeOfficialDocumentSettings,
@@ -9,10 +8,6 @@ import {
   type OfficialDocumentSettings,
   type OfficialTermAndCondition,
 } from './official-document';
-import {
-  MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH,
-  protectOfficialPdf,
-} from './official-document-security';
 import {
   legacyUploadFilenameFromMetadata,
   managedR2ObjectKeyFromMetadata,
@@ -62,7 +57,6 @@ interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   APPLICATION_NOTIFICATION_EMAIL?: string;
-  OFFICIAL_PDF_OWNER_PASSWORD?: string;
   ASSETS?: { fetch: typeof fetch };
 }
 
@@ -98,28 +92,6 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const errorResponse = (error: string, status: number, headers: Record<string, string> = {}) =>
   json({ error }, status, headers);
-
-const loadKannadaFonts = async (
-  env: Env,
-): Promise<{ regular: Uint8Array; bold: Uint8Array }> => {
-  const assetBinding = env.ASSETS;
-  if (!assetBinding) throw new Error('The static asset binding is unavailable for Kannada PDF fonts.');
-  const [regularResponse, boldResponse] = await Promise.all([
-    assetBinding.fetch(new Request('https://assets.local/assets/fonts/NotoSansKannada-Regular.ttf')),
-    assetBinding.fetch(new Request('https://assets.local/assets/fonts/NotoSansKannada-Bold.ttf')),
-  ]);
-  if (!regularResponse.ok || !boldResponse.ok) {
-    throw new Error('The bundled Noto Sans Kannada font assets could not be loaded.');
-  }
-  const [regular, bold] = await Promise.all([
-    regularResponse.arrayBuffer(),
-    boldResponse.arrayBuffer(),
-  ]);
-  return {
-    regular: new Uint8Array(regular),
-    bold: new Uint8Array(bold),
-  };
-};
 
 const getSupabaseUrl = (env: Env): string => env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
 
@@ -1423,11 +1395,6 @@ const generatePdfFromSnapshot = async (
   env: Env,
   snapshotValue: unknown,
 ): Promise<Uint8Array | Response> => {
-  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
-  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
-    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
-  }
   if (!snapshotValue || typeof snapshotValue !== 'object' || Array.isArray(snapshotValue)) {
     return errorResponse('The saved official document snapshot is invalid.', 500);
   }
@@ -1517,48 +1484,13 @@ const generatePdfFromSnapshot = async (
       assets,
       previewOnly: snapshot.preview_only === true,
     };
-    if (containsKannadaText({
-      settings: pdfInput.settings,
-      student: pdfInput.student,
-      course: pdfInput.course,
-      joiningInformation: pdfInput.joiningInformation,
-    })) {
-      pdfInput.assets = {
-        ...assets,
-        kannadaFonts: await loadKannadaFonts(env),
-      };
-    }
-    const bytes = await generateOfficialPdf(pdfInput);
-    if (!bytes.length || bytes.length > 10 * 1024 * 1024 ||
-      new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
-      return errorResponse('The generated official PDF is empty, too large, or invalid.', 500);
-    }
-    return await protectOfficialPdfWithEnvironmentSecret(env, bytes);
+    return await generateOfficialPdf(pdfInput);
   } catch (error) {
     console.error('Official PDF generation failed.', {
       operation: 'official_document.pdf.generate',
       error: messageOf(error),
     });
     return errorResponse('The official PDF could not be generated. Check saved settings and Worker logs.', 503);
-  }
-};
-
-const protectOfficialPdfWithEnvironmentSecret = async (
-  env: Env,
-  bytes: Uint8Array,
-): Promise<Uint8Array | Response> => {
-  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
-  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
-    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
-  }
-  try {
-    return await protectOfficialPdf(bytes, ownerPassword);
-  } catch {
-    console.error('Official PDF protection failed.', {
-      operation: 'official_document.pdf.protect',
-    });
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
   }
 };
 
@@ -1583,7 +1515,7 @@ const ensureIssuedOfficialPdf = async (
     }
     if (storedKey) {
       const stored = await readPrivateR2Object(env, storedKey, 'official-documents');
-      if (!isResponse(stored)) return protectOfficialPdfWithEnvironmentSecret(env, stored.bytes);
+      if (!isResponse(stored)) return stored.bytes;
       if (stored.status !== 404) return stored;
       if (issuance.issuance_type === 'payment_update') return stored;
     }
@@ -2923,6 +2855,53 @@ const submitCallback = async (request: Request, env: Env): Promise<Response> => 
 
 type OfficialEmailAttemptAction = 'approval' | 'resend_official_pdf';
 
+type OfficialEmailAttemptRecord = {
+  application_id: string;
+  action_type: OfficialEmailAttemptAction;
+  result: string;
+  failure_code: string | null;
+};
+
+const existingOfficialEmailAttemptResponse = (
+  existingAttempt: OfficialEmailAttemptRecord | null,
+  applicationId: string,
+  actionType: OfficialEmailAttemptAction,
+  requestId: string,
+): Response | null => {
+  if (!existingAttempt) return null;
+  if (existingAttempt.application_id !== applicationId || existingAttempt.action_type !== actionType) {
+    return errorResponse('This email request ID has already been used for a different operation.', 409);
+  }
+  if (existingAttempt.result === 'pending') {
+    return errorResponse('This Official PDF email request is already being processed.', 409);
+  }
+  if (existingAttempt.result === 'success') {
+    return json({
+      success: true,
+      message: 'Official Admission Approval PDF sent successfully.',
+      email_status: 'Sent with official PDF attachment',
+      pdf_attached: true,
+      application_status: 'Accepted',
+      approval_completed: true,
+      attempt_id: requestId,
+      replayed_request: true,
+    });
+  }
+  const failure = typeof existingAttempt.failure_code === 'string'
+    ? existingAttempt.failure_code
+    : 'Email delivery was not confirmed.';
+  return json({
+    success: false,
+    error: failure,
+    email_status: 'Failed',
+    email_delivered: false,
+    application_status: 'Accepted',
+    approval_completed: true,
+    attempt_id: requestId,
+    replayed_request: true,
+  }, 502);
+};
+
 const recordApprovalEmailDelivery = async (
   supabase: SupabaseClient,
   env: Env,
@@ -2944,12 +2923,13 @@ const recordApprovalEmailDelivery = async (
   if (existingAttemptError) {
     return errorResponse('Unable to verify this Official PDF email request.', 503);
   }
-  if (existingAttempt && (
-    existingAttempt.application_id !== input.applicationId ||
-    existingAttempt.action_type !== input.actionType
-  )) {
-    return errorResponse('This email request ID has already been used for a different operation.', 409);
-  }
+  const replayResponse = existingOfficialEmailAttemptResponse(
+    existingAttempt as OfficialEmailAttemptRecord | null,
+    input.applicationId,
+    input.actionType,
+    input.requestId,
+  );
+  if (replayResponse) return replayResponse;
 
   if (!existingAttempt) {
     const { error: attemptInsertError } = await supabase
@@ -2971,34 +2951,6 @@ const recordApprovalEmailDelivery = async (
     if (attemptInsertError) {
       return errorResponse('This Official PDF email request is already being processed.', 409);
     }
-  } else if (existingAttempt.result === 'pending') {
-    return errorResponse('This Official PDF email request is already being processed.', 409);
-  } else {
-    if (existingAttempt.result === 'success') {
-      return json({
-        success: true,
-        message: 'Official Admission Approval PDF sent successfully.',
-        email_status: 'Sent with official PDF attachment',
-        pdf_attached: true,
-        application_status: 'Accepted',
-        approval_completed: true,
-        attempt_id: input.requestId,
-        replayed_request: true,
-      });
-    }
-    const failure = typeof existingAttempt.failure_code === 'string'
-      ? existingAttempt.failure_code
-      : 'Email delivery was not confirmed.';
-    return json({
-      success: false,
-      error: failure,
-      email_status: 'Failed',
-      email_delivered: false,
-      application_status: 'Accepted',
-      approval_completed: true,
-      attempt_id: input.requestId,
-      replayed_request: true,
-    }, 502);
   }
 
   const emailResult = await sendEmail(env, {
@@ -3310,9 +3262,25 @@ const resendOfficialApprovalPdf = async (
     }
     const recipientEmail = application.email.trim();
 
+    const { data: existingAttempt, error: existingAttemptError } = await auth.supabase
+      .from('official_document_email_attempts')
+      .select('application_id,action_type,result,failure_code')
+      .eq('id', requestId)
+      .maybeSingle();
+    if (existingAttemptError) {
+      return errorResponse('Unable to verify this Official PDF email request.', 503);
+    }
+    const replayResponse = existingOfficialEmailAttemptResponse(
+      existingAttempt as OfficialEmailAttemptRecord | null,
+      applicationId,
+      'resend_official_pdf',
+      requestId,
+    );
+    if (replayResponse) return replayResponse;
+
     const { data: issuance, error: issuanceError } = await auth.supabase
       .from('official_document_issuances')
-      .select('snapshot')
+      .select('id,version_number,status,pdf_object_key,snapshot')
       .eq('application_id', applicationId)
       .eq('issuance_type', 'approval')
       .order('version_number', { ascending: false })
@@ -3328,25 +3296,40 @@ const resendOfficialApprovalPdf = async (
     if (!issuance?.snapshot || typeof issuance.snapshot !== 'object' || Array.isArray(issuance.snapshot)) {
       return errorResponse('No approved official document is available to resend.', 404);
     }
-
-    const settings = await loadOfficialDocumentSettings(auth.supabase);
-    if (isResponse(settings)) return settings;
     const sourceSnapshot = issuance.snapshot as Record<string, unknown>;
     const sourceApplication = sourceSnapshot.application;
     if (!sourceApplication || typeof sourceApplication !== 'object' || Array.isArray(sourceApplication)) {
       return errorResponse('The approved document snapshot is incomplete.', 500);
     }
+    const issuanceId = typeof issuance.id === 'string' ? issuance.id.trim() : '';
+    const versionNumber = Number.isInteger(issuance.version_number) ? issuance.version_number : 1;
+    const storedKey = typeof issuance.pdf_object_key === 'string' ? issuance.pdf_object_key.trim() : '';
+    const expectedKey = `official-documents/${applicationId}/v${versionNumber}-${issuanceId}.pdf`;
+    if (issuance.status !== 'ready' || !validId(issuanceId) ||
+      storedKey.toLowerCase() !== expectedKey.toLowerCase()) {
+      return errorResponse('The issued Official PDF is not marked ready or has a missing or invalid private R2 key.', 409);
+    }
+
+    const storedPdf = await readPrivateR2Object(env, storedKey, 'official-documents');
+    if (isResponse(storedPdf)) {
+      if (storedPdf.status === 404) {
+        return errorResponse('The issued Official PDF is missing from private R2 storage and cannot be resent.', 404);
+      }
+      const readFailure = await storedPdf.json().catch(() => null) as { error?: string } | null;
+      return errorResponse(
+        `The issued Official PDF could not be retrieved from private R2 storage${readFailure?.error ? `: ${readFailure.error}` : '.'}`,
+        storedPdf.status,
+      );
+    }
+
     const resendSnapshot = {
       ...sourceSnapshot,
-      document_settings: settings,
       application: {
         ...(sourceApplication as Record<string, unknown>),
         email: recipientEmail,
       },
     };
-    const pdfBytes = await generatePdfFromSnapshot(env, resendSnapshot);
-    if (isResponse(pdfBytes)) return pdfBytes;
-    const approvalEmail = buildApprovalEmail(resendSnapshot, pdfBytes);
+    const approvalEmail = buildApprovalEmail(resendSnapshot, storedPdf.bytes);
     if (isResponse(approvalEmail)) return approvalEmail;
 
     return recordApprovalEmailDelivery(auth.supabase, env, {
@@ -4618,17 +4601,6 @@ const previewOfficialDocument = async (
       assets,
       previewOnly: true,
     };
-    if (containsKannadaText({
-      settings: pdfInput.settings,
-      student: pdfInput.student,
-      course: pdfInput.course,
-      joiningInformation: pdfInput.joiningInformation,
-    })) {
-      pdfInput.assets = {
-        ...assets,
-        kannadaFonts: await loadKannadaFonts(env),
-      };
-    }
     bytes = await generateOfficialPdf(pdfInput);
   } catch (error) {
     console.error('Official PDF preview generation failed.', { error: messageOf(error) });

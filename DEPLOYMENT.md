@@ -150,7 +150,7 @@ The Worker runtime bindings are declared in the root `wrangler.json` and are the
 
 Keep the application-photo bucket private. Only the public gallery bucket should be served through the public URL. `CLOUDFLARE_R2_PUBLIC_URL` is a text variable for the public gallery bucket and is not used to construct public application-photo URLs.
 
-Finalized official admission PDFs are encrypted after all pages are generated. They open without a student password, allow high-resolution printing, and restrict editing, copying/extraction, and page/document assembly. PDF permissions are advisory and can be bypassed by specialized software; they deter casual modification, not determined circumvention. Admin previews remain unencrypted and are not issued admission documents.
+Finalized official admission PDFs are generated and stored without PDF password encryption or encryption-based permission restrictions. They open normally and do not require a password. Private R2 access and Admin Portal authorization remain the controls protecting official student documents.
 
 For the Cloudflare Worker Production environment, add text variables and secrets in **Cloudflare Dashboard → Workers & Pages → `uptrends-english-academy` → Settings → Variables and Secrets → Production**. This must be the same Worker named by the root `wrangler.json`. Use these exact names and types:
 
@@ -161,7 +161,6 @@ For the Cloudflare Worker Production environment, add text variables and secrets
 | `VITE_SUPABASE_ANON_KEY` | Text variable (publishable/anon key) | Public Supabase API routes |
 | `SUPABASE_SERVICE_ROLE_KEY` | Secret (server-side only) | Admin/server Supabase APIs and Supabase health check |
 | `RESEND_API_KEY` | Secret | Resend email sending and health check |
-| `OFFICIAL_PDF_OWNER_PASSWORD` | Secret (at least 32 characters) | Owner access for finalized official PDF permissions |
 | `RESEND_FROM_EMAIL` | Text variable (optional; code has a default sender) | Resend email sender |
 | `CLOUDFLARE_R2_PUBLIC_URL` | Text variable (HTTPS URL) | Required for serving public gallery uploads |
 
@@ -173,13 +172,7 @@ npx wrangler secret put RESEND_API_KEY --config wrangler.json
 
 Wrangler prompts for the value; enter the key there rather than putting it in a command, shell history, or config file. The health endpoint performs a read-only `GET /domains` request: `missing_configuration` means the binding is absent/blank, while `authentication_failed` means Resend rejected the configured key. Verify Production at `/api/system-status` after configuring it; a successful command alone does not prove that the correct Worker/environment is being served.
 
-Set `OFFICIAL_PDF_OWNER_PASSWORD` as a Cloudflare Worker secret, using a generated random value of at least 32 characters. Do not put it in `wrangler.json`, a `VITE_*` variable, source code, or logs. Wrangler prompts for the value:
-
-```powershell
-npx wrangler secret put OFFICIAL_PDF_OWNER_PASSWORD --config wrangler.json
-```
-
-For local Wrangler and Express development, place the same kind of random value in the untracked `.dev.vars` or `.env` file. Finalized official PDF generation fails with a safe `503` if the secret is missing/too short or PDF protection cannot be verified; it never falls back to returning an unprotected PDF. Never send the owner password to students: it is not included in the PDF metadata or API responses.
+Official PDFs do not require an owner password and do not use PDF encryption or encryption-based editing, copying, printing, annotation, or form restrictions.
 
 The Worker uses native R2 bindings and does not require R2 API tokens, account ID, or S3 access credentials. The local Express server remains a separate S3-compatible R2 client and continues to read its credential variables from `.env`. `ASSETS` is a separate static-assets binding generated from `wrangler.json`.
 

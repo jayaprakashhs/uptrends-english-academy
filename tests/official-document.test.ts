@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
 import {
   PDFDict,
-  PDFDocument as SecurePDFDocument,
-  PDFHexString,
+  PDFDocument,
   PDFName,
-  PDFStream,
+  StandardFonts,
 } from '@cantoo/pdf-lib';
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
@@ -19,7 +16,6 @@ import {
   type OfficialStudent,
   type OfficialTermAndCondition,
 } from '../official-document';
-import { protectOfficialPdf } from '../official-document-security';
 import { SOCIAL_LINKS } from '../src/lib/socialLinks';
 import { handleApiRequest } from '../worker-api';
 
@@ -89,30 +85,6 @@ const selectedCourse: OfficialCourse = {
   level: 'Intermediate',
 };
 
-const readKannadaFonts = async () => {
-  const [regular, bold] = await Promise.all([
-    readFile(new URL('../public/assets/fonts/NotoSansKannada-Regular.ttf', import.meta.url)),
-    readFile(new URL('../public/assets/fonts/NotoSansKannada-Bold.ttf', import.meta.url)),
-  ]);
-  return { regular: new Uint8Array(regular), bold: new Uint8Array(bold) };
-};
-
-const kannadaAssetBinding = async () => {
-  const fonts = await readKannadaFonts();
-  return {
-    fetch: async (input: RequestInfo | URL) => {
-      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
-      if (path === '/assets/fonts/NotoSansKannada-Regular.ttf') {
-        return new Response(fonts.regular, { headers: { 'Content-Type': 'font/ttf' } });
-      }
-      if (path === '/assets/fonts/NotoSansKannada-Bold.ttf') {
-        return new Response(fonts.bold, { headers: { 'Content-Type': 'font/ttf' } });
-      }
-      return new Response(null, { status: 404 });
-    },
-  };
-};
-
 const decodePdfStreams = (bytes: Uint8Array): string => {
   const source = Buffer.from(bytes).toString('latin1');
   const decodedStreams: string[] = [];
@@ -140,7 +112,7 @@ const decodePdfText = (bytes: Uint8Array): string =>
     .join('\n');
 
 const decodeOfficialPdfText = async (bytes: Uint8Array): Promise<string> => {
-  const pdf = await SecurePDFDocument.load(bytes, { password: '' });
+  const pdf = await PDFDocument.load(bytes);
   return decodePdfText(await pdf.save());
 };
 
@@ -182,73 +154,10 @@ const decodePdfTextItems = (bytes: Uint8Array): Array<{ text: string; y: number 
       y: Number(match[1]),
     }));
 
-const extractUnicodePdfText = async (bytes: Uint8Array): Promise<string> => {
-  const pdf = await SecurePDFDocument.load(bytes);
-  return pdf.getPages().map((page) => {
-    const fontResources = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict);
-    const unicodeMaps = new Map<string, Map<string, string>>();
-    for (const [name, fontObject] of fontResources?.entries() ?? []) {
-      const font = pdf.context.lookup(fontObject, PDFDict);
-      const unicodeMap = font.lookupMaybe(PDFName.of('ToUnicode'), PDFStream);
-      if (!unicodeMap) continue;
-      const cmap = inflateSync(unicodeMap.getContents()).toString('latin1');
-      const glyphs = new Map<string, string>();
-      for (const entry of cmap.matchAll(/<([0-9a-f]+)>\s*<([0-9a-f]+)>/gi)) {
-        const unicode = entry[2].match(/.{4}/g)?.map((codeUnit) =>
-          Number.parseInt(codeUnit, 16),
-        ) ?? [];
-        glyphs.set(entry[1].toUpperCase(), String.fromCharCode(...unicode));
-      }
-      unicodeMaps.set(name.toString().slice(1), glyphs);
-    }
-
-    const contents = page.node.Contents();
-    const streamObjects = contents && 'size' in contents &&
-      typeof contents.size === 'function' && 'get' in contents &&
-      typeof contents.get === 'function'
-      ? Array.from({ length: contents.size() }, (_, index) => contents.get(index))
-      : contents ? [contents] : [];
-    const content = streamObjects.map((streamObject) => {
-      const stream = pdf.context.lookup(streamObject);
-      if (!stream || !('getContents' in stream) || typeof stream.getContents !== 'function') return '';
-      try {
-        return inflateSync(Buffer.from(stream.getContents())).toString('latin1');
-      } catch {
-        return '';
-      }
-    }).join('\n');
-    let activeFont = '';
-    let extracted = '';
-    for (const token of content.matchAll(
-      /(\/Span\s*<<\s*\/ActualText\s*<([0-9a-f]+)>\s*>>\s*BDC[\s\S]*?EMC)|\/([^\s/]+)\s+[\d.]+\s+Tf|<([0-9a-f]+)>\s*Tj/gi,
-    )) {
-      if (token[1]) {
-        extracted += `${extracted ? '\n' : ''}${PDFHexString.of(token[2]).decodeText()}`;
-        continue;
-      }
-      if (token[3]) {
-        activeFont = token[3];
-        continue;
-      }
-      const hex = token[4].toUpperCase();
-      const glyphMap = unicodeMaps.get(activeFont);
-      if (!glyphMap) {
-        extracted += Buffer.from(hex, 'hex').toString('latin1');
-        continue;
-      }
-      for (let index = 0; index < hex.length; index += 4) {
-        extracted += glyphMap.get(hex.slice(index, index + 4)) ?? '\uFFFD';
-      }
-    }
-    return extracted;
-  }).join('\n');
-};
-
 const makeWorkerEnv = (overrides: Record<string, unknown> = {}) => ({
   SUPABASE_URL: 'https://project.example',
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
   RESEND_API_KEY: 'test-resend-key',
-  OFFICIAL_PDF_OWNER_PASSWORD: randomBytes(32).toString('hex'),
   APPLICATION_MEDIA: {
     get: async (key: string) => {
       if (key !== photoKey) return null;
@@ -370,8 +279,7 @@ test('official admission PDF displays the saved gender and omits it for legacy r
   assert.doesNotMatch(decodePdfText(legacyBytes), /Gender/);
 });
 
-test('official PDF encryption keeps every page and watermark while restricting permissions', async () => {
-  const ownerPassword = randomBytes(32).toString('hex');
+test('official PDFs open without encryption and preserve pages and watermark', async () => {
   const longDescription = Array.from(
     { length: 700 },
     (_, index) => `Approved clause sentence ${index + 1} preserves its complete wording.`,
@@ -392,36 +300,14 @@ test('official PDF encryption keeps every page and watermark while restricting p
     assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
   });
   const originalPdf = await PDFDocument.load(originalBytes);
-  const protectedBytes = await protectOfficialPdf(originalBytes, ownerPassword);
-  const encryptedPdf = await SecurePDFDocument.load(protectedBytes, { ignoreEncryption: true });
-  const readablePdf = await SecurePDFDocument.load(protectedBytes, { password: '' });
-  const protectedSource = Buffer.from(protectedBytes).toString('latin1');
-  const permissionFlags = Number(protectedSource.match(/\/P\s+(-?\d+)/)?.[1]);
+  const readablePdf = await PDFDocument.load(originalBytes);
   const watermarkResources = readablePdf.getPages()[0]?.node.Resources();
   const watermarkObjects = watermarkResources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
 
-  assert.equal(encryptedPdf.isEncrypted, true);
-  assert.equal(readablePdf.isEncrypted, false, 'students must be able to open the PDF without a password');
-  assert.equal(encryptedPdf.getPageCount(), originalPdf.getPageCount());
   assert.equal(readablePdf.getPageCount(), originalPdf.getPageCount());
   assert.ok(readablePdf.getPageCount() > 1);
   assert.ok((watermarkObjects?.asMap().size || 0) > 0);
-  assert.match(protectedSource, /\/R\s+6/);
-  assert.match(protectedSource, /\/V\s+5/);
-  assert.notEqual(permissionFlags, 0);
-  assert.equal(permissionFlags & 4, 4, 'printing must be allowed');
-  assert.equal(permissionFlags & 2048, 2048, 'high-resolution printing must be allowed');
-  assert.equal(permissionFlags & 8, 0, 'content modification must be restricted');
-  assert.equal(permissionFlags & 16, 0, 'copying and extraction must be restricted');
-  assert.equal(permissionFlags & 32, 0, 'annotations must be restricted');
-  assert.equal(permissionFlags & 256, 0, 'form filling must be restricted');
-  assert.equal(permissionFlags & 512, 0, 'accessibility extraction must be restricted');
-  assert.equal(permissionFlags & 1024, 0, 'page/document assembly must be restricted');
-  assert.equal(protectedSource.includes(ownerPassword), false);
-  await assert.rejects(
-    () => protectOfficialPdf(originalBytes, randomBytes(12).toString('hex')),
-    /owner-password secret is missing or too weak/,
-  );
+  assert.doesNotMatch(Buffer.from(originalBytes).toString('latin1'), /\/Encrypt\b/, 'editing, copying and printing must not be restricted by PDF encryption');
 });
 
 test('official PDF formats the joining date as an ordinal calendar date', async () => {
@@ -679,174 +565,39 @@ test('official PDF header photo is 30 percent larger without overlapping header 
   assert.ok(placement, 'Expected the image to remain to the right of header text.');
 });
 
-test('official PDF shapes seven Kannada conditions, preserves Unicode extraction, and embeds Noto fonts', async () => {
-  const longKannadaParagraph = Array.from(
-    { length: 24 },
-    (_, index) => `ದಾಖಲೆ ${index + 1}: ವಿದ್ಯಾರ್ಥಿಯು ನೀಡಿದ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಬೇಕು.`,
-  ).join(' ');
-  const pageBoundaryParagraph = Array.from(
-    { length: 42 },
-    (_, index) => `ಕನ್ನಡ ಷರತ್ತು ${index + 1}: ಎಲ್ಲಾ ಸೂಚನೆಗಳನ್ನು ಗಮನದಿಂದ ಓದಿ ಅನುಸರಿಸಬೇಕು.`,
-  ).join('\n');
-  const testTerms: OfficialTermAndCondition[] = [
-    {
-      id: 'kannada-vowel-signs',
-      title: '',
-      description: 'ಅಕ್ಷರಗಳು, ಸ್ವರ ಚಿಹ್ನೆಗಳು ಮತ್ತು ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs and gunithakshara combinations must render correctly.',
-      displayOrder: 0,
-      isActive: true,
-    },
-    {
-      id: 'kannada-ottaksharas',
-      title: '',
-      description: 'ಒತ್ತಕ್ಷರಗಳ ಉದಾಹರಣೆಗಳು: ಕ್ಕ, ಕ್ಷ, ತ್ತ, ಶ್ರ, ಪ್ರ, ಸ್ವ ಮತ್ತು ಜ್ಞ.\nOttaksharas and conjunct consonants must stay correctly shaped.',
-      displayOrder: 1,
-      isActive: true,
-    },
-    {
-      id: 'kannada-complex-sentence',
-      title: '',
-      description: 'ಅರ್ಜಿದಾರರು ಸಲ್ಲಿಸಿದ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಬೇಕು.\nApplicants must review and confirm the submitted information.',
-      displayOrder: 2,
-      isActive: true,
-    },
-    {
-      id: 'kannada-mixed-content',
-      title: '',
-      description: 'English ಮತ್ತು ಕನ್ನಡ ಒಂದೇ ವಾಕ್ಯದಲ್ಲಿ ಸ್ಪಷ್ಟವಾಗಿ ಕಾಣಬೇಕು.\nMixed Kannada and English content must remain readable.',
-      displayOrder: 3,
-      isActive: true,
-    },
-    {
-      id: 'kannada-long-paragraph',
-      title: '',
-      description: `${longKannadaParagraph}\nThe long English translation must wrap independently without clipping.`,
-      displayOrder: 4,
-      isActive: true,
-    },
-    {
-      id: 'kannada-multiple-lines',
-      title: '',
-      description: 'ಮೊದಲ ಕನ್ನಡ ಸಾಲು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nಎರಡನೇ ಕನ್ನಡ ಸಾಲಿನ ಚಿಹ್ನೆಗಳು ಸರಿಯಾಗಿ ಜೋಡಿಸಬೇಕು.\nThe English translation follows the Kannada condition.',
-      displayOrder: 5,
-      isActive: true,
-    },
-    {
-      id: 'kannada-page-boundary',
-      title: '',
-      description: `${pageBoundaryParagraph}\nThe final English translation remains available after page breaks.`,
-      displayOrder: 6,
-      isActive: true,
-    },
-  ];
-  const bytes = await generateOfficialPdf({
-    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: testTerms },
-    student,
-    course: selectedCourse,
-    assets: { kannadaFonts: await readKannadaFonts() },
-  });
-  const pdf = await PDFDocument.load(bytes);
-  const extractedText = await extractUnicodePdfText(bytes);
-  const normalizedExtractedText = extractedText.replace(/\s+/g, ' ');
-  assert.ok(
-    normalizedExtractedText.includes('ಅಕ್ಷರಗಳು, ಸ್ವರ ಚಿಹ್ನೆಗಳು ಮತ್ತು ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.'),
-    'ActualText must preserve the original Kannada character order.',
-  );
-  const pdfObjects = pdf.context.enumerateIndirectObjects()
-    .map(([, object]) => String(object))
-    .join('\n');
-  const decodedStreams = decodePdfStreams(bytes).toLowerCase();
-  assert.match(pdfObjects, /NotoSansKannada/i);
-  assert.match(pdfObjects, /\/FontFile2\b/);
-  assert.match(decodedStreams, /begincmap/);
-  assert.match(decodedStreams, /3 tr/);
-  assert.match(decodedStreams, /\/actualtext\s*<feff0c85/);
-  assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\uFFFD|��/);
-  assert.ok(pdf.getPageCount() >= 3, 'Long Kannada conditions should flow across page boundaries.');
-  for (const [kannada, english] of [
-    ['ಸ್ವರ ಚಿಹ್ನೆಗಳು', 'Vowel signs and gunithakshara combinations'],
-    ['ಒತ್ತಕ್ಷರಗಳ ಉದಾಹರಣೆಗಳು', 'Ottaksharas and conjunct consonants'],
-    ['ಅರ್ಜಿದಾರರು ಸಲ್ಲಿಸಿದ ಮಾಹಿತಿಯನ್ನು', 'Applicants must review and confirm'],
-    ['English ಮತ್ತು ಕನ್ನಡ ಒಂದೇ ವಾಕ್ಯದಲ್ಲಿ', 'Mixed Kannada and English content'],
-    ['ದಾಖಲೆ 1:', 'The long English translation must wrap independently'],
-    ['ಮೊದಲ ಕನ್ನಡ ಸಾಲು', 'The English translation follows the Kannada condition'],
-    ['ಕನ್ನಡ ಷರತ್ತು 1:', 'The final English translation remains available'],
-  ]) {
-    const kannadaIndex = normalizedExtractedText.indexOf(kannada);
-    const englishIndex = normalizedExtractedText.indexOf(english);
-    assert.ok(kannadaIndex >= 0, `Expected extracted Unicode text for ${kannada}.`);
-    assert.ok(englishIndex > kannadaIndex, `Expected ${english} after its Kannada condition.`);
-  }
-  for (const text of [
-    'ಸ್ವರ ಚಿಹ್ನೆಗಳು',
-    'ಗುಣಿತಾಕ್ಷರಗಳು',
-    'ಒತ್ತಕ್ಷರಗಳ',
-    'ಅರ್ಜಿದಾರರು',
-    'English',
-    'vowel signs',
-    'conjunct consonants',
-    'The final English translation remains available after page breaks.',
-  ]) {
-    for (const character of text) {
-      if (!/[\u0C80-\u0CFF]/.test(character)) continue;
-      if (/\s/.test(character)) continue;
-      const codePoint = character.codePointAt(0)!.toString(16).padStart(4, '0');
-      assert.ok(decodedStreams.includes(codePoint), `Expected a ToUnicode mapping for ${character}.`);
-    }
-  }
-  const pages = pdf.getPages();
-  assert.ok(pages.length > 2);
-  assert.ok(pages.every((pdfPage) => pdfPage.getWidth() === 595.28 && pdfPage.getHeight() === 841.89));
-});
-
-test('official PDF generation profiles a production-sized Kannada document with separate branding images', async () => {
+test('official PDF generation profiles an English document with separate branding images', async () => {
   const terms: OfficialTermAndCondition[] = Array.from({ length: 24 }, (_, index) => ({
     id: `saved-term-${index + 1}`,
-    title: `ಪ್ರವೇಶ ನಿಯಮ ${index + 1}`,
-    description: [
-      `ವಿದ್ಯಾರ್ಥಿಯು ತರಗತಿಗಳಿಗೆ ನಿಯಮಿತವಾಗಿ ಹಾಜರಾಗಬೇಕು ಮತ್ತು ಎಲ್ಲಾ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಬೇಕು. ಷರತ್ತು ಸಂಖ್ಯೆ ${index + 1}.`,
-      `The student must attend classes regularly and follow all academy instructions. Saved clause ${index + 1}.`,
-    ].join('\n'),
+    title: `Admission condition ${index + 1}`,
+    description: `Students must attend classes regularly and follow all academy instructions. Saved clause ${index + 1}.`,
     displayOrder: index,
     isActive: true,
   }));
-  const fonts = await readKannadaFonts();
   const logo = rgbaPng(800, 320, [[230, 40, 20, 180], [255, 180, 20, 255]]);
-  const favicon = rgbaPng(256, 256, [[20, 80, 220, 220], [20, 150, 240, 140]]);
+  const watermark = rgbaPng(256, 256, [[20, 80, 220, 220], [20, 150, 240, 140]]);
   const measurements: Readonly<Record<string, number>>[] = [];
   const cpuStarted = process.cpuUsage();
   const wallStarted = process.hrtime.bigint();
   const bytes = await generateOfficialPdf({
     settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: terms },
-    student: {
-      ...student,
-      fullName: 'ವಿದ್ಯಾರ್ಥಿ Preview Student',
-      qualification: 'Graduate - ಪದವಿ',
-    },
-    course: { ...selectedCourse, name: 'IELTS Preparation - ಇಂಗ್ಲಿಷ್ ತರಬೇತಿ' },
+    student,
+    course: selectedCourse,
     joiningInformation: {
       joiningDate: '2026-12-01',
-      classSchedule: 'Monday to Friday - ಸೋಮವಾರದಿಂದ ಶುಕ್ರವಾರ',
+      classSchedule: 'Monday to Friday',
       classTimings: '9:00 AM - 11:00 AM',
-      venue: 'Davangere - ದಾವಣಗೆರೆ',
+      venue: 'Davangere',
     },
     assets: {
-      kannadaFonts: fonts,
       headerLogo: { bytes: logo, mime: 'image/png' },
-      watermark: { bytes: favicon, mime: 'image/png' },
+      watermark: { bytes: watermark, mime: 'image/png' },
     },
     profile: (result) => measurements.push(result),
   });
   const cpu = process.cpuUsage(cpuStarted);
   const wallMs = Number(process.hrtime.bigint() - wallStarted) / 1_000_000;
-  const protectionCpuStarted = process.cpuUsage();
-  const protectionWallStarted = process.hrtime.bigint();
-  const protectedBytes = await protectOfficialPdf(bytes, 'local-benchmark-owner-password-only');
-  const protectionCpu = process.cpuUsage(protectionCpuStarted);
-  const protectionWallMs = Number(process.hrtime.bigint() - protectionWallStarted) / 1_000_000;
   const pdf = await PDFDocument.load(bytes);
-  const protectedPdf = await SecurePDFDocument.load(protectedBytes, { password: '' });
-  const extractedText = await extractUnicodePdfText(bytes);
+  const text = decodePdfText(bytes);
   const imageDimensions = pdf.context.enumerateIndirectObjects()
     .map(([, object]) => object.toString())
     .filter((object) => /\/Subtype\s*\/Image/.test(object) && /\/SMask\b/.test(object))
@@ -855,25 +606,15 @@ test('official PDF generation profiles a production-sized Kannada document with 
 
   assert.equal(measurements.length, 1);
   assert.equal(measurements[0].page_count, pdf.getPageCount());
-  assert.equal(protectedPdf.getPageCount(), pdf.getPageCount());
-  assert.ok(protectedBytes.length > bytes.length);
-  assert.equal(measurements[0].fontkit_parse_count, 2);
-  assert.ok((measurements[0].kannada_layout_count ?? 0) < 150);
-  assert.ok((measurements[0].kannada_layout_cache_hits ?? 0) > 500);
-  assert.ok((measurements[0].glyph_path_count ?? 0) > 0);
-  assert.ok(extractedText.includes('ವಿದ್ಯಾರ್ಥಿಯು ತರಗತಿಗಳಿಗೆ'));
-  assert.ok(extractedText.includes('Saved clause 24'));
+  assert.ok(text.includes('Admission condition 24'));
+  assert.ok(text.includes('Saved clause 24'));
+  assert.ok(text.includes('IELTS Preparation'));
   assert.deepEqual(imageDimensions, [[256, 256], [800, 320]]);
-  console.info('Official PDF local benchmark (synthetic content only)', {
+  console.info('Official PDF local benchmark (English synthetic content only)', {
     cpu_ms: (cpu.user + cpu.system) / 1000,
     wall_ms: Number(wallMs.toFixed(1)),
     pdf_bytes: bytes.length,
     ...measurements[0],
-  });
-  console.info('Official PDF protection local benchmark', {
-    cpu_ms: (protectionCpu.user + protectionCpu.system) / 1000,
-    wall_ms: Number(protectionWallMs.toFixed(1)),
-    protected_pdf_bytes: protectedBytes.length,
   });
 });
 
@@ -1089,7 +830,7 @@ test('official PDF preview loads the latest saved terms and settings without que
     termsAndConditions: [{
       id: 'saved-clause',
       title: 'Latest saved clause',
-      description: 'ಸ್ವರ ಚಿಹ್ನೆಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs must remain searchable.',
+      description: 'Saved terms must appear in the generated PDF.\nThis English condition must remain searchable.',
       displayOrder: 0,
       isActive: true,
     }],
@@ -1103,18 +844,14 @@ test('official PDF preview loads the latest saved terms and settings without que
   }, async () => {
     const response = await handleApiRequest(
       authorizedRequest('/api/admin/official-document/preview', 'POST', {}),
-      makeWorkerEnv({ ASSETS: await kannadaAssetBinding() }),
+      makeWorkerEnv(),
     );
     assert.equal(response.status, 200);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const text = decodePdfText(bytes);
-    const pdfObjects = (await PDFDocument.load(bytes)).context.enumerateIndirectObjects()
-      .map(([, object]) => String(object))
-      .join('\n');
     assert.match(text, /Preview Student/);
     assert.match(text, /Latest saved preview subtitle/);
-    assert.match(pdfObjects, /NotoSansKannada/i);
-    assert.match(pdfObjects, /\/FontFile2\b/);
+    assert.match(text, /This English condition must remain searchable/);
     assert.doesNotMatch(text, /Test Learner|UEA-STU-2026-0001/);
   });
 });
@@ -1184,22 +921,22 @@ test('official PDF preview and download embed the saved main logo and favicon in
   const savedTerms: OfficialTermAndCondition[] = [
     {
       id: 'preview-term-vowels',
-      title: 'ಸ್ವರ ಚಿಹ್ನೆಗಳು',
-      description: 'ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs must render correctly.',
+      title: 'Admission condition one',
+      description: 'Students should read the saved instructions carefully.\nEnglish terms remain searchable.',
       displayOrder: 0,
       isActive: true,
     },
     {
       id: 'preview-term-conjuncts',
-      title: 'ಒತ್ತಕ್ಷರಗಳು',
-      description: 'ಕ್ಕ, ಕ್ಷ, ತ್ತ, ಶ್ರ, ಪ್ರ ಮತ್ತು ಜ್ಞ.\nConjunct consonants must stay shaped.',
+      title: 'Admission condition two',
+      description: 'Students should attend classes regularly.\nAttendance expectations are included.',
       displayOrder: 1,
       isActive: true,
     },
     {
       id: 'preview-term-final',
-      title: 'ಅಂತಿಮ ನಿಯಮ',
-      description: 'ಎಲ್ಲಾ ಉಳಿಸಿದ ನಿಯಮಗಳನ್ನು ಸೇರಿಸಬೇಕು.\nLast saved term is included.',
+      title: 'Final admission condition',
+      description: 'All saved conditions should be included.\nLast saved term is included.',
       displayOrder: 2,
       isActive: true,
     },
@@ -1209,7 +946,6 @@ test('official PDF preview and download embed the saved main logo and favicon in
   const fetchedFaviconKeys: string[] = [];
   const env = makeWorkerEnv({
     CLOUDFLARE_R2_PUBLIC_URL: 'https://media.example',
-    ASSETS: await kannadaAssetBinding(),
     PUBLIC_MEDIA: {
       get: async (key: string) => {
         fetchedFaviconKeys.push(key);
@@ -1252,7 +988,7 @@ test('official PDF preview and download embed the saved main logo and favicon in
       assert.match(response.headers.get('Content-Disposition') || '', download ? /attachment/ : /inline/);
       const bytes = new Uint8Array(await response.arrayBuffer());
       const pdf = await PDFDocument.load(bytes);
-      const extractedText = await extractUnicodePdfText(bytes);
+      const extractedText = decodePdfText(bytes);
       const imageObjects = pdf.context.enumerateIndirectObjects()
         .filter(([, object]) => /\/Subtype\s*\/Image/.test(object.toString()));
       const colorImagesWithTransparency = imageObjects
@@ -1548,7 +1284,6 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     const body = await response.json() as { student_id: string; pdf_attached: boolean };
     assert.equal(body.student_id, student.studentId);
     assert.equal(body.pdf_attached, true);
-    assert.equal(JSON.stringify(body).includes(String(env.OFFICIAL_PDF_OWNER_PASSWORD)), false);
   });
 
   assert.equal(uploaded.length, 1);
@@ -2069,8 +1804,10 @@ test('approval records a failed delivery without exposing an automatic retry end
   assert.doesNotMatch(savedPdfText, /Current Editable Course|Other Course/);
 });
 
-test('approved students can receive repeated current Official PDF resends with an audit result per attempt', async () => {
+test('approved students can receive the exact issued PDF on repeated resends with an audit result per attempt', async () => {
   const logoKey = 'official-document-assets/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.png';
+  const issuedPdfKey = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
+  const storedPdf = new Uint8Array(Buffer.from('%PDF-issued-official-document\nOriginal issued bytes.\n'));
   const savedSettings = {
     ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
     heading: 'CURRENT SAVED RESEND HEADING',
@@ -2122,19 +1859,20 @@ test('approved students can receive repeated current Official PDF resends with a
   const auditWrites: Array<{ method: string; body: Record<string, unknown> }> = [];
   const emailPayloads: Record<string, unknown>[] = [];
   const assetReads: string[] = [];
+  let settingsReads = 0;
   const env = makeWorkerEnv({
     APPLICATION_MEDIA: {
       get: async (key: string) => {
         assetReads.push(key);
-        if (key !== photoKey && key !== logoKey) return null;
+        if (key !== issuedPdfKey) return null;
         return {
           body: new ReadableStream<Uint8Array>({
             start(controller) {
-              controller.enqueue(pngBytes);
+              controller.enqueue(storedPdf);
               controller.close();
             },
           }),
-          httpMetadata: { contentType: 'image/png' },
+          httpMetadata: { contentType: 'application/pdf' },
         };
       },
       put: async () => undefined,
@@ -2194,9 +1932,16 @@ test('approved students can receive repeated current Official PDF resends with a
       return Response.json([application]);
     }
     if (url.pathname === '/rest/v1/official_document_issuances') {
-      return Response.json([{ snapshot }]);
+      return Response.json([{
+        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        version_number: 1,
+        status: 'ready',
+        pdf_object_key: issuedPdfKey,
+        snapshot,
+      }]);
     }
     if (url.pathname === '/rest/v1/official_document_settings') {
+      settingsReads += 1;
       return Response.json([{ document_data: savedSettings }]);
     }
     if (url.pathname === '/rest/v1/official_document_email_attempts') {
@@ -2248,8 +1993,16 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(afterFailure.status, 200);
 
     const replayId = nextRequestId();
+    const readsBeforeReplay = assetReads.length;
+    const emailsBeforeReplay = emailPayloads.length;
     assert.equal((await resendWithId(replayId)).status, 200);
-    assert.equal((await resendWithId(replayId)).status, 200);
+    assert.equal(assetReads.length, readsBeforeReplay + 1);
+    assert.equal(emailPayloads.length, emailsBeforeReplay + 1);
+    const replay = await resendWithId(replayId);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json() as { replayed_request: boolean }).replayed_request, true);
+    assert.equal(assetReads.length, readsBeforeReplay + 1);
+    assert.equal(emailPayloads.length, emailsBeforeReplay + 1);
     const headerRequestId = nextRequestId();
     assert.equal((await resendWithHeaderId(headerRequestId)).status, 200);
     const mismatchedRequest = new Request(`https://academy.example/api/admin/applications/${applicationId}/resend-official-pdf`, {
@@ -2294,19 +2047,87 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(audit.body.action_type, 'resend_official_pdf');
     assert.equal(audit.body.attempted_by, userId);
   }
-  assert.ok(assetReads.includes(photoKey));
-  assert.equal(assetReads.includes(logoKey), false, 'The legacy PDF logo must not replace the branding favicon.');
+  assert.deepEqual(assetReads, Array(118).fill(issuedPdfKey));
+  assert.equal(settingsReads, 0, 'Resending must not load current PDF settings.');
   for (const email of emailPayloads) {
     assert.equal(email.to, student.email);
-    const attachments = email.attachments as Array<{ content: string }>;
+    const attachments = email.attachments as Array<{ filename: string; content: string }>;
     assert.equal(attachments.length, 1);
-    const pdfText = await decodeOfficialPdfText(new Uint8Array(Buffer.from(attachments[0].content, 'base64')));
-    assert.match(pdfText, /CURRENT SAVED RESEND HEADING/);
-    assert.match(pdfText, /This currently saved clause must appear on each resent official PDF/);
-    assert.match(pdfText, /IELTS Preparation/);
-    assert.match(pdfText, /1st February 2026/);
-    assert.match(pdfText, /Davanagere Ram & Co Circle/);
-    assert.doesNotMatch(pdfText, /OLD SNAPSHOT HEADING|FEE BREAKDOWN|Net Payable Amount/);
+    assert.equal(attachments[0].filename, `Official_Document_${student.applicationNumber}.pdf`);
+    assert.deepEqual(new Uint8Array(Buffer.from(attachments[0].content, 'base64')), storedPdf);
+  }
+});
+
+test('official PDF resend fails safely when the stored issuance PDF is missing or unreadable', async () => {
+  const pdfObjectKey = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
+  const application = { id: applicationId, status: 'Accepted', email: student.email };
+  const issuance = {
+    id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    version_number: 1,
+    status: 'ready',
+    pdf_object_key: pdfObjectKey,
+    snapshot: {
+      application: {
+        application_reference: student.applicationNumber,
+        student_id: student.studentId,
+        student_name: student.fullName,
+        email: student.email,
+        program_name: student.programName,
+      },
+    },
+  };
+
+  for (const failureMode of ['missing', 'unreadable'] as const) {
+    let r2Reads = 0;
+    let settingsReads = 0;
+    let emailAttempts = 0;
+    let attemptWrites = 0;
+    const env = makeWorkerEnv({
+      APPLICATION_MEDIA: {
+        get: async (key: string) => {
+          assert.equal(key, pdfObjectKey);
+          r2Reads += 1;
+          if (failureMode === 'unreadable') throw new Error('R2 read failed.');
+          return null;
+        },
+        put: async () => assert.fail('Resend must not write or regenerate an issued PDF.'),
+        delete: async () => undefined,
+        list: async () => ({ objects: [] }),
+      },
+    });
+
+    await withAdminFetch('staff', async (request, url) => {
+      if (url.hostname === 'api.resend.com' && url.pathname === '/emails') {
+        emailAttempts += 1;
+        return Response.json({ id: 'unexpected-email' });
+      }
+      if (url.pathname === '/rest/v1/applications') return Response.json([application]);
+      if (url.pathname === '/rest/v1/official_document_issuances') return Response.json([issuance]);
+      if (url.pathname === '/rest/v1/official_document_settings') {
+        settingsReads += 1;
+        return Response.json([{ document_data: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS }]);
+      }
+      if (url.pathname === '/rest/v1/official_document_email_attempts') {
+        if (request.method === 'GET') return Response.json([]);
+        attemptWrites += 1;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected request: ${url.hostname}${url.pathname}`);
+    }, async () => {
+      const response = await handleApiRequest(
+        authorizedRequest(`/api/admin/applications/${applicationId}/resend-official-pdf`, 'POST', {
+          send_request_id: '22222222-2222-4222-8222-222222222222',
+        }),
+        env,
+      );
+      assert.equal(response.status, failureMode === 'missing' ? 404 : 502);
+      assert.match((await response.json() as { error: string }).error, /issued Official PDF/);
+    });
+
+    assert.equal(r2Reads, 1);
+    assert.equal(settingsReads, 0);
+    assert.equal(emailAttempts, 0);
+    assert.equal(attemptWrites, 0);
   }
 });
 
@@ -3580,7 +3401,7 @@ test('regenerated issued PDFs omit the visible version label', async () => {
   assert.equal(r2Writes, 0);
 });
 
-test('ready issuance protects its historical PDF for delivery without overwriting the stored file', async () => {
+test('ready issuance returns its unencrypted historical PDF without overwriting the stored file', async () => {
   const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
   const storedPdf = await generateOfficialPdf({
     settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
@@ -3649,9 +3470,8 @@ test('ready issuance protects its historical PDF for delivery without overwritin
     );
     assert.equal(response.status, 200);
     const output = new Uint8Array(await response.arrayBuffer());
-    assert.notDeepEqual(output, storedPdf);
-    assert.equal((await SecurePDFDocument.load(output, { ignoreEncryption: true })).isEncrypted, true);
-    assert.equal((await SecurePDFDocument.load(output, { password: '' })).getPageCount(), 1);
+    assert.deepEqual(output, storedPdf);
+    assert.equal((await PDFDocument.load(output)).getPageCount(), 1);
     assert.equal((await PDFDocument.load(storedPdf)).getPageCount(), 1);
   });
 

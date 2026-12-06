@@ -1,18 +1,13 @@
 import {
-  PDFHexString,
   PDFDocument,
   PDFName,
-  PDFOperator,
-  PDFOperatorNames,
   PDFString,
   StandardFonts,
-  TextRenderingMode,
   rgb,
   type PDFFont,
   type PDFImage,
   type PDFPage,
 } from '@cantoo/pdf-lib';
-import fontkit, { type Font as FontkitFont, type FontCollection as FontkitFontCollection } from '@cantoo/fontkit';
 import { formatJoiningDateForEmail } from './joining-information';
 import { SOCIAL_LINKS } from './src/lib/socialLinks';
 import type { Gender } from './gender';
@@ -111,7 +106,6 @@ export interface OfficialDocumentAssets {
   watermark?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   graphic?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   studentPhoto?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
-  kannadaFonts?: { regular: Uint8Array; bold: Uint8Array };
 }
 
 export interface OfficialDocumentInput {
@@ -183,47 +177,6 @@ const splitTextSegments = (value: string): string[] => {
   return Array.from(value);
 };
 
-const KANNADA_SCRIPT = /[\u0C80-\u0CFF]/;
-
-export const containsKannadaText = (value: unknown): boolean => {
-  if (typeof value === 'string') return KANNADA_SCRIPT.test(value);
-  if (!value || typeof value !== 'object' || value instanceof Uint8Array) return false;
-  return Object.values(value).some(containsKannadaText);
-};
-
-type FontkitCreateResult = FontkitFont | FontkitFontCollection | null;
-type FontkitEngine = {
-  create(bytes: Uint8Array, postscriptName?: string): FontkitCreateResult;
-};
-
-const createRequestFontkit = (onParse?: () => void): FontkitEngine => {
-  const parsedFonts = new WeakMap<Uint8Array, Map<string | undefined, FontkitCreateResult>>();
-  return {
-    create(bytes, postscriptName) {
-      let parsedByName = parsedFonts.get(bytes);
-      if (!parsedByName) {
-        parsedByName = new Map();
-        parsedFonts.set(bytes, parsedByName);
-      }
-      if (parsedByName.has(postscriptName)) return parsedByName.get(postscriptName)!;
-      const parsedFont = postscriptName === undefined
-        ? fontkit.create(bytes)
-        : fontkit.create(bytes, postscriptName);
-      parsedByName.set(postscriptName, parsedFont);
-      onParse?.();
-      return parsedFont;
-    },
-  };
-};
-
-const parseKannadaFont = (bytes: Uint8Array, fontkitEngine: FontkitEngine): FontkitFont => {
-  const parsedFont = fontkitEngine.create(bytes);
-  if (!parsedFont || !('layout' in parsedFont) || !('unitsPerEm' in parsedFont)) {
-    throw new Error('The configured Kannada font is not a single supported font.');
-  }
-  return parsedFont;
-};
-
 const colorFromHex = (value: string) => {
   const hex = value.replace('#', '');
   return rgb(
@@ -252,47 +205,17 @@ export async function generateOfficialPdf({
       measurements![name] = (measurements![name] ?? 0) + performance.now() - start;
     }
     : undefined;
-  const shapedTextCache = new Map<FontkitFont, Map<string, ReturnType<FontkitFont['layout']>>>();
-  const shapedGlyphCounts = new Map<FontkitFont, number>();
-  const maxCachedGlyphsPerFont = 4096;
   const pdf = await PDFDocument.create();
   const fontFamily = settings.typography.fontFamily;
-  const requestFontkit = createRequestFontkit(profile
-    ? () => {
-      measurements!.fontkit_parse_count = (measurements!.fontkit_parse_count ?? 0) + 1;
-    }
-    : undefined);
-  pdf.registerFontkit(requestFontkit);
-  let regular: PDFFont;
-  let bold: PDFFont;
-  let kannadaRegular: PDFFont | null = null;
-  let kannadaBold: PDFFont | null = null;
-  let kannadaRegularLayout: FontkitFont | null = null;
-  let kannadaBoldLayout: FontkitFont | null = null;
-  const hasKannada = containsKannadaText({ settings, student, course, joiningInformation });
-  if (hasKannada) {
-    const kannadaFonts = assets?.kannadaFonts;
-    if (!kannadaFonts) {
-      throw new Error('Kannada text requires the bundled Noto Sans Kannada Regular and Bold fonts.');
-    }
-    const fontParseStarted = profile ? performance.now() : 0;
-    kannadaRegularLayout = parseKannadaFont(kannadaFonts.regular, requestFontkit);
-    kannadaBoldLayout = parseKannadaFont(kannadaFonts.bold, requestFontkit);
-    if (recordDuration) recordDuration('font_parse_ms', fontParseStarted);
-    const fontEmbedStarted = profile ? performance.now() : 0;
-    kannadaRegular = await pdf.embedFont(kannadaFonts.regular);
-    kannadaBold = await pdf.embedFont(kannadaFonts.bold);
-    if (recordDuration) recordDuration('kannada_font_embed_ms', fontEmbedStarted);
-  }
   const standardFontEmbedStarted = profile ? performance.now() : 0;
-  regular = await pdf.embedFont(
+  const regular: PDFFont = await pdf.embedFont(
     fontFamily === 'TimesRoman'
       ? StandardFonts.TimesRoman
       : fontFamily === 'Courier'
         ? StandardFonts.Courier
         : StandardFonts.Helvetica,
   );
-  bold = await pdf.embedFont(
+  const bold: PDFFont = await pdf.embedFont(
     fontFamily === 'TimesRoman'
       ? StandardFonts.TimesRomanBold
       : fontFamily === 'Courier'
@@ -429,119 +352,16 @@ export async function generateOfficialPdf({
     if (y - height < margin + (settings.layout.showFooter ? footerHeight + 8 : 10)) addPage();
   };
 
-  const fontForKannada = (font: PDFFont): { embedded: PDFFont; layout: FontkitFont } => {
-    const boldStyle = font === bold || font === kannadaBold;
-    const embedded = boldStyle ? kannadaBold : kannadaRegular;
-    const layout = boldStyle ? kannadaBoldLayout : kannadaRegularLayout;
-    if (!embedded || !layout) {
-      throw new Error('Noto Sans Kannada fonts are required to render Kannada text.');
-    }
-    return { embedded, layout };
-  };
-
-  const shapeKannada = (text: string, layout: FontkitFont): ReturnType<FontkitFont['layout']> => {
-    let runs = shapedTextCache.get(layout);
-    if (!runs) {
-      runs = new Map();
-      shapedTextCache.set(layout, runs);
-    }
-    const cached = runs.get(text);
-    if (cached) {
-      if (measurements) {
-        measurements.kannada_layout_cache_hits = (measurements.kannada_layout_cache_hits ?? 0) + 1;
-      }
-      return cached;
-    }
-    const shapingStarted = profile ? performance.now() : 0;
-    const run = layout.layout(text);
-    if (recordDuration) recordDuration('kannada_layout_ms', shapingStarted);
-    if (measurements) {
-      measurements.kannada_layout_count = (measurements.kannada_layout_count ?? 0) + 1;
-    }
-    if (text.length <= 512 && run.glyphs.length <= maxCachedGlyphsPerFont) {
-      let cachedGlyphCount = shapedGlyphCounts.get(layout) ?? 0;
-      while (cachedGlyphCount + run.glyphs.length > maxCachedGlyphsPerFont && runs.size) {
-        const oldestText = runs.keys().next().value!;
-        cachedGlyphCount -= runs.get(oldestText)!.glyphs.length;
-        runs.delete(oldestText);
-      }
-      runs.set(text, run);
-      shapedGlyphCounts.set(layout, cachedGlyphCount + run.glyphs.length);
-    }
-    return run;
-  };
-
-  const textWidth = (text: string, font: PDFFont, size: number): number => {
-    if (!KANNADA_SCRIPT.test(text)) return font.widthOfTextAtSize(text, size);
-    const { layout } = fontForKannada(font);
-    const run = shapeKannada(text, layout);
-    const advance = run.positions
-      ? run.positions.reduce((total, position) => total + position.xAdvance, 0)
-      : run.glyphs.reduce((total, glyph) => total + glyph.advanceWidth, 0);
-    return advance * size / layout.unitsPerEm;
-  };
-
   const drawPdfText = (
     target: PDFPage,
     value: unknown,
     options: Parameters<PDFPage['drawText']>[1] = {},
   ): void => {
-    const text = printable(value);
-    if (!KANNADA_SCRIPT.test(text)) {
-      target.drawText(text, options);
-      return;
-    }
-
-    const requestedFont = options.font ?? regular;
-    const { embedded, layout } = fontForKannada(requestedFont);
-    const size = options.size ?? bodySize;
-    target.pushOperators(PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [
-      PDFName.of('Span'),
-      `<< /ActualText ${PDFHexString.fromText(text)} >>`,
-    ]));
-    target.drawText(text, {
-      ...options,
-      font: embedded,
-      renderMode: TextRenderingMode.Invisible,
-    });
-
-    const run = shapeKannada(text, layout);
-    const scale = size / layout.unitsPerEm;
-    let penX = 0;
-    let penY = 0;
-    const glyphPathsStarted = profile ? performance.now() : 0;
-    const paths = run.glyphs.map((glyph, index) => {
-      const position = run.positions?.[index];
-      const xAdvance = position?.xAdvance ?? glyph.advanceWidth;
-      const yAdvance = position?.yAdvance ?? 0;
-      const path = glyph.path.commands.length
-        ? glyph.path.transform(
-          scale,
-          0,
-          0,
-          -scale,
-          (penX + (position?.xOffset ?? 0)) * scale,
-          (penY + (position?.yOffset ?? 0)) * scale,
-        ).toSVG()
-        : '';
-      penX += xAdvance;
-      penY += yAdvance;
-      return path;
-    }).filter(Boolean).join(' ');
-    if (recordDuration) recordDuration('glyph_path_ms', glyphPathsStarted);
-    if (measurements) {
-      measurements.glyph_path_count = (measurements.glyph_path_count ?? 0) + run.glyphs.length;
-    }
-    if (paths) {
-      target.drawSvgPath(paths, {
-        x: options.x ?? 0,
-        y: options.y ?? 0,
-        color: options.color ?? colors.ink,
-        ...(options.opacity === undefined ? {} : { opacity: options.opacity }),
-      });
-    }
-    target.pushOperators(PDFOperator.of(PDFOperatorNames.EndMarkedContent));
+    target.drawText(printable(value), options);
   };
+
+  const textWidth = (text: string, font: PDFFont, size: number): number =>
+    font.widthOfTextAtSize(text, size);
 
   const drawWrapped = (
     value: unknown,
@@ -1333,7 +1153,6 @@ export async function generateOfficialPdf({
     if (!activeTerms.length) return;
     const minimumY = margin + footerHeight + 10;
     const englishLineGap = Math.max(9, bodySize * 1.35 * spacing);
-    const kannadaLineGap = Math.max(11, bodySize * 1.6 * spacing);
     const sectionTitle = 'TERMS & CONDITIONS';
     addPage();
     const drawTermsHeading = () => {
@@ -1356,12 +1175,8 @@ export async function generateOfficialPdf({
           blankLines = 0;
         }
       });
-      const orderedBlocks = [
-        ...blocks.filter((block) => KANNADA_SCRIPT.test(block.text)),
-        ...blocks.filter((block) => !KANNADA_SCRIPT.test(block.text)),
-      ];
       const lines: Array<{ text: string; title: boolean; gap: number; font: PDFFont }> = [];
-      orderedBlocks.forEach((block) => {
+      blocks.forEach((block) => {
         if (block.gapBefore) {
           lines.push({
             text: '',
@@ -1370,11 +1185,8 @@ export async function generateOfficialPdf({
             font: regular,
           });
         }
-        const isKannada = KANNADA_SCRIPT.test(block.text);
-        const textFont = isKannada
-          ? fontForKannada(block.title ? bold : regular).embedded
-          : block.title ? bold : regular;
-        const lineGap = isKannada ? kannadaLineGap : englishLineGap;
+        const textFont = block.title ? bold : regular;
+        const lineGap = englishLineGap;
         wrapTextLines(block.text, textFont, bodySize, contentWidth - 51)
           .forEach((text) => lines.push({ text, title: block.title, gap: lineGap, font: textFont }));
       });

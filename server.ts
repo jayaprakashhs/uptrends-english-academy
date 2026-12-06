@@ -183,27 +183,6 @@ async function dispatchWorkerApi(req: express.Request, res: express.Response) {
           fetch: async (assetInput: RequestInfo | URL, init?: RequestInit) => {
             const assetRequest = new Request(assetInput, init);
             const assetPath = new URL(assetRequest.url).pathname;
-            const kannadaFont = {
-              '/assets/fonts/NotoSansKannada-Regular.ttf': 'NotoSansKannada-Regular.ttf',
-              '/assets/fonts/NotoSansKannada-Bold.ttf': 'NotoSansKannada-Bold.ttf',
-            }[assetPath];
-            if (kannadaFont) {
-              try {
-                const bytes = await fs.promises.readFile(path.join(
-                  __dirname,
-                  'public',
-                  'assets',
-                  'fonts',
-                  kannadaFont,
-                ));
-                return new Response(bytes, { headers: { 'Content-Type': 'font/ttf' } });
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-                  return new Response(null, { status: 404 });
-                }
-                throw error;
-              }
-            }
             const filename = legacyUploadFilenameFromMetadata(assetPath);
             if (!filename) return new Response(null, { status: 404 });
             try {
@@ -220,7 +199,6 @@ async function dispatchWorkerApi(req: express.Request, res: express.Response) {
         RESEND_API_KEY,
         RESEND_FROM_EMAIL,
         APPLICATION_NOTIFICATION_EMAIL,
-        OFFICIAL_PDF_OWNER_PASSWORD: process.env.OFFICIAL_PDF_OWNER_PASSWORD,
       },
     );
     res.status(workerResponse.status);
