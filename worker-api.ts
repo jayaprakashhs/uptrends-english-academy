@@ -1152,7 +1152,7 @@ type SavedFavicon = {
 };
 
 const loadSavedFavicon = async (env: Env): Promise<SavedFavicon | null | Response> => {
-  if (!env.PUBLIC_MEDIA || !env.CLOUDFLARE_R2_PUBLIC_URL) return null;
+  if (!env.PUBLIC_MEDIA) return null;
   const supabase = getSupabaseClient(env, true, 'site_favicon.read');
   if (!supabase) return errorResponse('The academy favicon is currently unavailable.', 503);
   const { data, error } = await supabase
@@ -1167,7 +1167,20 @@ const loadSavedFavicon = async (env: Env): Promise<SavedFavicon | null | Respons
     });
     return errorResponse('The academy favicon is currently unavailable.', 503);
   }
-  const key = objectKeyFromMetadata(env, data?.favicon_url, 'branding');
+  let key = objectKeyFromMetadata(env, data?.favicon_url, 'branding');
+  if (!key && typeof data?.favicon_url === 'string') {
+    try {
+      const reference = new URL(data.favicon_url);
+      const configuredHost = env.CLOUDFLARE_R2_PUBLIC_URL
+        ? new URL(env.CLOUDFLARE_R2_PUBLIC_URL).hostname
+        : '';
+      const trustedPublicHost = reference.hostname === configuredHost || /\.r2\.dev$/i.test(reference.hostname);
+      const referenceKey = decodeURIComponent(reference.pathname.replace(/^\/+/, ''));
+      if (reference.protocol === 'https:' && trustedPublicHost) key = referenceKey;
+    } catch {
+      key = null;
+    }
+  }
   if (!key) return null;
   if (!/^branding\/[0-9a-f-]+\.(?:jpg|png|webp|ico)$/i.test(key)) {
     return errorResponse('The saved academy favicon reference is invalid.', 503);
@@ -1197,7 +1210,6 @@ const loadSavedFavicon = async (env: Env): Promise<SavedFavicon | null | Respons
 
 const loadPdfWatermark = async (
   env: Env,
-  settings: OfficialDocumentSettings,
 ): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' } | null | Response> => {
   const favicon = await loadSavedFavicon(env);
   if (isResponse(favicon)) return favicon;
@@ -1208,14 +1220,7 @@ const loadPdfWatermark = async (
     }
     return { bytes: favicon.bytes, mime };
   }
-  if (!settings.logoObjectKey) return null;
-  const legacyLogo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-  if (isResponse(legacyLogo)) return legacyLogo.status === 404 ? null : legacyLogo;
-  const mime = legacyLogo.mime;
-  if (mime !== 'image/png' && mime !== 'image/jpeg') {
-    return errorResponse('The legacy Official Admission PDF watermark must be PNG or JPEG.', 422);
-  }
-  return { bytes: legacyLogo.bytes, mime };
+  return null;
 };
 
 const loadOfficialDocumentSettings = async (
@@ -1254,31 +1259,7 @@ const getSiteFavicon = async (env: Env): Promise<Response> => {
       },
     });
   }
-  const supabase = getSupabaseClient(env, true, 'site_favicon.read');
-  if (!supabase) return errorResponse('The academy favicon is currently unavailable.', 503);
-  const settings = await loadOfficialDocumentSettings(supabase);
-  if (isResponse(settings)) return settings;
-  if (!settings.logoObjectKey) {
-    return errorResponse('The Official Admission PDF watermark logo is not configured.', 404);
-  }
-
-  const logo = await readPrivateR2Object(env, settings.logoObjectKey, 'official-document-assets');
-  if (isResponse(logo)) return logo;
-  if (logo.mime !== 'image/png' && logo.mime !== 'image/jpeg') {
-    return errorResponse('The configured Official Admission PDF watermark cannot be used as a favicon.', 503);
-  }
-
-  const buffer = new ArrayBuffer(logo.bytes.byteLength);
-  new Uint8Array(buffer).set(logo.bytes);
-  return new Response(buffer, {
-    headers: {
-      'Content-Type': logo.mime,
-      'Cache-Control': 'no-store',
-      'Pragma': 'no-cache',
-      'Expires': '0',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  return errorResponse('The academy favicon is not configured.', 404);
 };
 
 const courseFromSnapshot = (snapshot: Record<string, any>): OfficialCourse | null => {
@@ -1294,23 +1275,28 @@ const courseFromSnapshot = (snapshot: Record<string, any>): OfficialCourse | nul
 
 const loadCurrentBrandingLogo = async (
   env: Env,
-): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png' } | Response> => {
-  const supabase = getSupabaseClient(env, true, 'official_document.historical_recovery.branding');
-  if (!supabase) return errorResponse('Current academy branding is unavailable.', 503);
+): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/png' } | null> => {
+  const supabase = getSupabaseClient(env, true, 'official_document.branding_logo.read');
+  if (!supabase) {
+    console.error('Current academy branding is unavailable; the PDF header logo will be omitted.', {
+      operation: 'official_document.branding_logo.read',
+    });
+    return null;
+  }
   const { data, error } = await supabase
     .from('site_branding')
     .select('logo_url')
     .limit(1)
     .maybeSingle();
   if (error) {
-    console.error('Historical recovery could not load the current academy logo.', {
-      operation: 'official_document.historical_recovery.branding',
+    console.error('The current academy logo could not be loaded.', {
+      operation: 'official_document.branding_logo.read',
       error_code: error.code || 'database_query_failed',
     });
-    return errorResponse('The current academy logo could not be loaded.', 503);
+    return null;
   }
   const logoUrl = typeof data?.logo_url === 'string' ? data.logo_url.trim() : '';
-  if (!logoUrl) return errorResponse('Configure an academy logo before generating the recovery PDF.', 422);
+  if (!logoUrl) return null;
 
   const isUnsafeHost = (hostname: string): boolean => {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -1346,7 +1332,12 @@ const loadCurrentBrandingLogo = async (
   };
 
   let parsedUrl = validateLogoUrl(logoUrl);
-  if (!parsedUrl) return errorResponse('The configured academy logo URL is invalid or unsafe.', 422);
+  if (!parsedUrl) {
+    console.error('The configured academy logo URL is invalid or unsafe; the PDF header logo will be omitted.', {
+      operation: 'official_document.branding_logo.validate',
+    });
+    return null;
+  }
 
   let response: Response | null = null;
   const signal = AbortSignal.timeout(5000);
@@ -1354,11 +1345,11 @@ const loadCurrentBrandingLogo = async (
     try {
       response = await fetch(parsedUrl, { redirect: 'manual', signal });
     } catch (error) {
-      console.error('Historical recovery could not fetch the current academy logo.', {
-        operation: 'official_document.historical_recovery.branding_fetch',
+      console.error('The current academy logo could not be fetched.', {
+        operation: 'official_document.branding_logo.fetch',
         error: messageOf(error),
       });
-      return errorResponse('The current academy logo could not be fetched.', 503);
+      return null;
     }
     if (response.status < 300 || response.status >= 400) break;
     const location = response.headers.get('location');
@@ -1371,14 +1362,29 @@ const loadCurrentBrandingLogo = async (
       }
     }
     parsedUrl = redirectedUrl ? validateLogoUrl(redirectedUrl) : null;
-    if (!parsedUrl) return errorResponse('The configured academy logo redirects to an invalid or unsafe URL.', 422);
+    if (!parsedUrl) {
+      console.error('The configured academy logo redirects to an invalid or unsafe URL; the PDF header logo will be omitted.', {
+        operation: 'official_document.branding_logo.redirect',
+      });
+      return null;
+    }
   }
-  if (!response || !response.ok) return errorResponse('The current academy logo could not be fetched.', 503);
+  if (!response || !response.ok) {
+    console.error('The current academy logo could not be fetched; the PDF header logo will be omitted.', {
+      operation: 'official_document.branding_logo.fetch',
+      status: response?.status ?? null,
+    });
+    return null;
+  }
   const mime = response.headers.get('content-type')?.split(';', 1)[0]?.toLowerCase();
   if (mime !== 'image/png' && mime !== 'image/jpeg') {
-    return errorResponse('The configured academy logo must be a PNG or JPEG image.', 422);
+    console.error('The configured academy logo is not PNG or JPEG; the PDF header logo will be omitted.', {
+      operation: 'official_document.branding_logo.validate',
+      mime: mime ?? null,
+    });
+    return null;
   }
-  if (!response.body) return errorResponse('The configured academy logo response was empty.', 503);
+  if (!response.body) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -1389,18 +1395,21 @@ const loadCurrentBrandingLogo = async (
       total += chunk.value.byteLength;
       if (total > 3 * 1024 * 1024) {
         await reader.cancel();
-        return errorResponse('The configured academy logo is too large.', 422);
+        console.error('The configured academy logo exceeds 3 MB; the PDF header logo will be omitted.', {
+          operation: 'official_document.branding_logo.validate',
+        });
+        return null;
       }
       chunks.push(chunk.value);
     }
   } catch (error) {
-    console.error('Historical recovery could not read the current academy logo.', {
-      operation: 'official_document.historical_recovery.branding_read',
+    console.error('The current academy logo could not be read.', {
+      operation: 'official_document.branding_logo.read',
       error: messageOf(error),
     });
-    return errorResponse('The current academy logo could not be read.', 503);
+    return null;
   }
-  if (!total) return errorResponse('The configured academy logo is empty.', 422);
+  if (!total) return null;
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -1442,13 +1451,12 @@ const generatePdfFromSnapshot = async (
     }
     assets.studentPhoto = { bytes: photo.bytes, mime: photo.mime as 'image/jpeg' | 'image/png' };
   }
-  const watermark = await loadPdfWatermark(env, settings);
+  const watermark = await loadPdfWatermark(env);
   if (isResponse(watermark)) return watermark;
-  if (watermark) {
-    assets.logo = watermark;
-  } else if (snapshot.historical_recovery?.is_historical_recovery === true) {
-    const logo = await loadCurrentBrandingLogo(env);
-    if (!isResponse(logo)) assets.logo = logo;
+  if (watermark) assets.watermark = watermark;
+  if (settings.layout.showLogo) {
+    const headerLogo = await loadCurrentBrandingLogo(env);
+    if (headerLogo) assets.headerLogo = headerLogo;
   }
   if (settings.layout.showDecorations && settings.graphicObjectKey) {
     const graphic = await readPrivateR2Object(env, settings.graphicObjectKey, 'official-document-assets');
@@ -4555,9 +4563,13 @@ const previewOfficialDocument = async (
   if (isResponse(settings)) return settings;
 
   const assets: Parameters<typeof generateOfficialPdf>[0]['assets'] = {};
-  const watermark = await loadPdfWatermark(env, settings);
+  const watermark = await loadPdfWatermark(env);
   if (isResponse(watermark)) return watermark;
-  if (watermark) assets.logo = watermark;
+  if (watermark) assets.watermark = watermark;
+  if (settings.layout.showLogo) {
+    const headerLogo = await loadCurrentBrandingLogo(env);
+    if (headerLogo) assets.headerLogo = headerLogo;
+  }
   if (settings.layout.showDecorations) {
     if (body.graphic_file_base64 !== undefined) {
       const graphic = decodeImage(body.graphic_file_base64, MAX_BRANDING_LOGO_HERO_IMAGE_BYTES);

@@ -107,7 +107,8 @@ export interface OfficialCourse {
 }
 
 export interface OfficialDocumentAssets {
-  logo?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
+  headerLogo?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
+  watermark?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   graphic?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   studentPhoto?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   kannadaFonts?: { regular: Uint8Array; bold: Uint8Array };
@@ -272,20 +273,28 @@ export async function generateOfficialPdf({
   const pages: PDFPage[] = [];
   let page!: PDFPage;
   let y: number;
-  let logoImage: PDFImage | null = null;
+  let headerLogoImage: PDFImage | null = null;
   let watermarkImage: PDFImage | null = null;
   let studentPhoto: PDFImage | null = null;
   let decorativeGraphic: PDFImage | null = null;
 
-  if (assets?.logo) {
+  if (assets?.watermark) {
     try {
-      watermarkImage = assets.logo.mime === 'image/png'
-        ? await pdf.embedPng(assets.logo.bytes)
-        : await pdf.embedJpg(assets.logo.bytes);
+      watermarkImage = assets.watermark.mime === 'image/png'
+        ? await pdf.embedPng(assets.watermark.bytes)
+        : await pdf.embedJpg(assets.watermark.bytes);
     } catch {
       watermarkImage = null;
     }
-    if (settings.layout.showLogo) logoImage = watermarkImage;
+  }
+  if (assets?.headerLogo && settings.layout.showLogo) {
+    try {
+      headerLogoImage = assets.headerLogo.mime === 'image/png'
+        ? await pdf.embedPng(assets.headerLogo.bytes)
+        : await pdf.embedJpg(assets.headerLogo.bytes);
+    } catch {
+      headerLogoImage = null;
+    }
   }
   if (assets?.studentPhoto && settings.layout.showStudentPhoto) {
     studentPhoto = assets.studentPhoto.mime === 'image/png'
@@ -333,17 +342,17 @@ export async function generateOfficialPdf({
     paintPage(page);
     y = pageHeight - (firstPage ? 153 : 72);
     if (!firstPage) {
-      if (logoImage) {
-        const scale = Math.min(34 / logoImage.width, 25 / logoImage.height);
-        page.drawImage(logoImage, {
+      if (headerLogoImage) {
+        const scale = Math.min(34 / headerLogoImage.width, 25 / headerLogoImage.height);
+        page.drawImage(headerLogoImage, {
           x: margin,
-          y: pageHeight - 43 + (25 - logoImage.height * scale) / 2,
-          width: logoImage.width * scale,
-          height: logoImage.height * scale,
+          y: pageHeight - 43 + (25 - headerLogoImage.height * scale) / 2,
+          width: headerLogoImage.width * scale,
+          height: headerLogoImage.height * scale,
         });
       }
       drawPdfText(page, settings.academyName, {
-        x: margin + (logoImage ? 42 : 0),
+        x: margin + (headerLogoImage ? 42 : 0),
         y: pageHeight - 31,
         size: 9.5,
         font: bold,
@@ -768,7 +777,7 @@ export async function generateOfficialPdf({
   const graphicWidth = decorativeGraphic ? 142 * graphicScale : 0;
   const graphicHeight = decorativeGraphic ? 78 * graphicScale : 0;
   const graphicX = pageWidth - margin - graphicWidth;
-  const academyX = margin + (logoImage ? 108 : 0);
+  const academyX = margin + (headerLogoImage ? 108 : 0);
   const academyMaxWidth = Math.max(150, pageWidth - margin - academyX - graphicWidth - (decorativeGraphic ? 12 : 0));
   const academyNameFontSize = Math.min(
     18,
@@ -779,11 +788,11 @@ export async function generateOfficialPdf({
   // The configured academy logo has transparent padding above its visible artwork.
   const logoArtworkTopPadding = 7.56;
   const headerTextWidth = contentWidth - graphicWidth - (decorativeGraphic ? 12 : 0);
-  if (logoImage) {
-    const scale = Math.min(88 / logoImage.width, 60 / logoImage.height);
-    const fittedWidth = logoImage.width * scale;
-    const fittedHeight = logoImage.height * scale;
-    page.drawImage(logoImage, {
+  if (headerLogoImage) {
+    const scale = Math.min(88 / headerLogoImage.width, 60 / headerLogoImage.height);
+    const fittedWidth = headerLogoImage.width * scale;
+    const fittedHeight = headerLogoImage.height * scale;
+    page.drawImage(headerLogoImage, {
       x: margin + (98 - fittedWidth) / 2,
       y: academyNameTop + logoArtworkTopPadding - fittedHeight,
       width: fittedWidth,

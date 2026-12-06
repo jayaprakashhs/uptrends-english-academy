@@ -329,7 +329,7 @@ test('branding updates store uploaded image files and persist mapped theme color
   }
 });
 
-test('public and admin hosts serve the currently saved Official Admission PDF watermark as their favicon', async () => {
+test('public and admin hosts do not use the legacy PDF logo as a missing favicon fallback', async () => {
   const originalFetch = globalThis.fetch;
   const applicationMedia = mockR2Bucket();
   const logoKey = 'official-document-assets/00000000-0000-4000-8000-000000000001.png';
@@ -357,10 +357,8 @@ test('public and admin hosts serve the currently saved Official Admission PDF wa
           APPLICATION_MEDIA: applicationMedia.binding,
         },
       );
-      assert.equal(response.status, 200);
-      assert.equal(response.headers.get('Content-Type'), 'image/png');
-      assert.equal(response.headers.get('Cache-Control'), 'no-store');
-      assert.deepEqual(new Uint8Array(await response.arrayBuffer()), logoBytes);
+      assert.equal(response.status, 404);
+      assert.doesNotMatch(await response.text(), /logoBytes/);
     }
   } finally {
     globalThis.fetch = originalFetch;

@@ -1805,10 +1805,10 @@ const res = await fetchAdmin(url, {
         });
         setActionMessage(null);
       };
-      if (isFavicon && file.type === 'image/webp') {
+      if ((isFavicon || field === 'logo_file_base64') && file.type === 'image/webp') {
         const image = new Image();
         image.onerror = () => {
-          setActionMessage({ type: 'error', text: 'The WebP favicon could not be decoded. Please choose another image.' });
+          setActionMessage({ type: 'error', text: 'The WebP branding image could not be decoded. Please choose another image.' });
           clearPendingUpload();
         };
         image.onload = () => {
@@ -1817,7 +1817,7 @@ const res = await fetchAdmin(url, {
           canvas.height = image.naturalHeight;
           const context = canvas.getContext('2d');
           if (!context) {
-            setActionMessage({ type: 'error', text: 'The WebP favicon could not be converted for PDF use.' });
+            setActionMessage({ type: 'error', text: 'The WebP branding image could not be converted for PDF use.' });
             clearPendingUpload();
             return;
           }
@@ -4827,7 +4827,7 @@ const res = await fetchAdmin(url, {
                       <label key={key} className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-100 px-3 text-xs font-semibold text-slate-700"><input type="checkbox" checked={officialDocumentSettings.layout[key]} onChange={(event) => setOfficialDocumentSettings((current) => ({ ...current, layout: { ...current.layout, [key]: event.target.checked } }))} />{label}</label>
                     ))}
                   </div>
-                  <p className="text-[11px] text-slate-500">The watermark uses the saved Favicon. This setting controls whether the same image is also shown as the academy logo. It affects future PDFs only; previously issued documents remain unchanged.</p>
+                  <p className="text-[11px] text-slate-500">The header uses the saved Main Logo when enabled. The watermark independently uses the saved Favicon. These settings affect future PDFs only; previously issued documents remain unchanged.</p>
                 </section>
 
                 <div className="sticky bottom-2 flex flex-wrap justify-end gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">
