@@ -1,5 +1,15 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  PDFArray,
+  PDFBool,
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFInvalidObject,
+  PDFName,
+  PDFNumber,
+} from '@cantoo/pdf-lib';
+import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
   containsKannadaText,
   generateOfficialPdf,
@@ -9,10 +19,6 @@ import {
   type OfficialDocumentSettings,
   type OfficialTermAndCondition,
 } from './official-document';
-import {
-  MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH,
-  protectOfficialPdf,
-} from './official-document-security';
 import {
   legacyUploadFilenameFromMetadata,
   managedR2ObjectKeyFromMetadata,
@@ -62,7 +68,6 @@ interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   APPLICATION_NOTIFICATION_EMAIL?: string;
-  OFFICIAL_PDF_OWNER_PASSWORD?: string;
   ASSETS?: { fetch: typeof fetch };
 }
 
@@ -1419,15 +1424,251 @@ const loadCurrentBrandingLogo = async (
   return { bytes, mime };
 };
 
+const verifyEmptyRevision6UserPassword = async (userEntry: Uint8Array): Promise<boolean> => {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || userEntry.length !== 48) return false;
+  const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
+    const copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    return copy.buffer;
+  };
+
+  const password = new Uint8Array();
+  const validationSalt = userEntry.subarray(32, 40);
+  let hash = new Uint8Array(await subtle.digest('SHA-256', asArrayBuffer(validationSalt)));
+  let encrypted = new Uint8Array([0]);
+  let iteration = 0;
+
+  while (iteration < 64 || encrypted[encrypted.length - 1] > iteration - 32) {
+    const repeated = new Uint8Array(hash.length * 64);
+    for (let index = 0; index < 64; index += 1) {
+      repeated.set(hash, index * hash.length);
+    }
+
+    const key = await subtle.importKey('raw', asArrayBuffer(hash.subarray(0, 16)), 'AES-CBC', false, ['encrypt']);
+    const encryptedWithPadding = new Uint8Array(await subtle.encrypt(
+      { name: 'AES-CBC', iv: asArrayBuffer(hash.subarray(16, 32)) },
+      key,
+      asArrayBuffer(repeated),
+    ));
+    encrypted = encryptedWithPadding.subarray(0, encryptedWithPadding.length - 16);
+
+    let remainder = 0;
+    for (let index = 0; index < 16; index += 1) remainder += encrypted[index];
+    const algorithm = remainder % 3 === 0
+      ? 'SHA-256'
+      : remainder % 3 === 1
+        ? 'SHA-384'
+        : 'SHA-512';
+    hash = new Uint8Array(await subtle.digest(algorithm, asArrayBuffer(encrypted)));
+    iteration += 1;
+  }
+
+  let difference = 0;
+  for (let index = 0; index < 32; index += 1) difference |= hash[index] ^ userEntry[index];
+  return difference === 0;
+};
+
+const isSupportedLegacyEncryption = async (pdf: PDFDocument): Promise<boolean> => {
+  const encryptionRef = pdf.context.trailerInfo.Encrypt;
+  const encryption = pdf.context.lookupMaybe(encryptionRef, PDFDict);
+  if (!encryption) return false;
+
+  const encryptionKeys = new Set([
+    'Filter', 'V', 'R', 'Length', 'CF', 'StmF', 'StrF',
+    'O', 'OE', 'U', 'UE', 'P', 'Perms', 'EncryptMetadata',
+  ]);
+  if (encryption.keys().some((key) => !encryptionKeys.has(key.decodeText()))) return false;
+
+  const name = (dictionary: PDFDict, key: string): string | undefined =>
+    dictionary.lookupMaybe(PDFName.of(key), PDFName)?.decodeText();
+  const number = (dictionary: PDFDict, key: string): number | undefined =>
+    dictionary.lookupMaybe(PDFName.of(key), PDFNumber)?.asNumber();
+  const encryptionLength = number(encryption, 'Length');
+  const permissions = number(encryption, 'P');
+  const cryptFilters = encryption.lookupMaybe(PDFName.of('CF'), PDFDict);
+  const standardFilter = cryptFilters?.lookupMaybe(PDFName.of('StdCF'), PDFDict);
+  const userEntry = encryption.lookupMaybe(PDFName.of('U'), PDFHexString)?.asBytes();
+  const ownerEntry = encryption.lookupMaybe(PDFName.of('O'), PDFHexString)?.asBytes();
+  const userKey = encryption.lookupMaybe(PDFName.of('UE'), PDFHexString)?.asBytes();
+  const ownerKey = encryption.lookupMaybe(PDFName.of('OE'), PDFHexString)?.asBytes();
+  const permissionsEntry = encryption.lookupMaybe(PDFName.of('Perms'), PDFHexString)?.asBytes();
+  const encryptMetadata = encryption.get(PDFName.of('EncryptMetadata'));
+  const fileIds = pdf.context.lookupMaybe(pdf.context.trailerInfo.ID, PDFArray);
+  const firstFileId = fileIds?.lookupMaybe(0, PDFHexString)?.asBytes();
+
+  if (!standardFilter ||
+    !pdf.isEncrypted ||
+    name(encryption, 'Filter') !== 'Standard' ||
+    number(encryption, 'V') !== 5 ||
+    number(encryption, 'R') !== 6 ||
+    encryptionLength !== 256 ||
+    name(encryption, 'StmF') !== 'StdCF' ||
+    name(encryption, 'StrF') !== 'StdCF' ||
+    !Number.isInteger(permissions) ||
+    cryptFilters?.keys().length !== 1 ||
+    name(standardFilter, 'CFM') !== 'AESV3' ||
+    name(standardFilter, 'AuthEvent') !== 'DocOpen' ||
+    number(standardFilter, 'Length') !== 32 ||
+    standardFilter?.keys().length !== 3 ||
+    !userEntry || userEntry.length !== 48 ||
+    !ownerEntry || ownerEntry.length !== 48 ||
+    !userKey || userKey.length !== 32 ||
+    !ownerKey || ownerKey.length !== 32 ||
+    !permissionsEntry || permissionsEntry.length !== 16 ||
+    !firstFileId || firstFileId.length !== 16 ||
+    (encryptMetadata !== undefined &&
+      (!(encryptMetadata instanceof PDFBool) || !encryptMetadata.asBoolean()))) {
+    return false;
+  }
+
+  return verifyEmptyRevision6UserPassword(userEntry);
+};
+
+const finalXrefStreamRef = (bytes: Uint8Array): string | null => {
+  const source = new TextDecoder('latin1').decode(bytes);
+  const eof = source.lastIndexOf('%%EOF');
+  const marker = source.lastIndexOf('startxref', eof);
+  if (eof < 0 || marker < 0 || (marker > 0 && source[marker - 1] !== '\n' && source[marker - 1] !== '\r')) {
+    return null;
+  }
+
+  const offset = Number(source.slice(marker).match(/^startxref\s+(\d+)/)?.[1]);
+  if (!Number.isSafeInteger(offset)) return null;
+  const object = source.slice(offset);
+  const header = object.match(/^(\d+)\s+(\d+)\s+obj\b/);
+  const streamStart = object.search(/\bstream(?:\r\n|\n|\r)/);
+  if (!header || streamStart < 0 || !/\bendstream\b/.test(object.slice(streamStart))) return null;
+
+  const dictionary = object.slice(0, streamStart);
+  if (!/\/Type\s*\/XRef\b/.test(dictionary) ||
+    !/\/Size\s+\d+\b/.test(dictionary) ||
+    !/\/W\s*\[\s*\d+\s+\d+\s+\d+\s*\]/.test(dictionary)) {
+    return null;
+  }
+  return `${header[1]} ${header[2]} R`;
+};
+
+type OfficialPdfInspection =
+  | { kind: 'encrypted'; document: PDFDocument }
+  | { kind: 'unencrypted' }
+  | null;
+
+const inspectOfficialPdf = async (bytes: Uint8Array): Promise<OfficialPdfInspection> => {
+  if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') {
+    return null;
+  }
+
+  try {
+    const pdf = await PDFDocument.load(bytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+      throwOnInvalidObject: false,
+    });
+    const pageCount = pdf.getPages().length;
+    if (pageCount === 0) return null;
+
+    const encryptionRef = pdf.context.trailerInfo.Encrypt;
+    const encryption = pdf.context.lookupMaybe(encryptionRef, PDFDict);
+    if (pdf.isEncrypted || encryptionRef) {
+      if (!pdf.isEncrypted || !encryption || !(await isSupportedLegacyEncryption(pdf))) return null;
+
+      const decryptedPdf = await PDFDocument.load(bytes, {
+        password: '',
+        updateMetadata: false,
+        throwOnInvalidObject: false,
+      });
+      if (decryptedPdf.isEncrypted || decryptedPdf.getPages().length !== pageCount) return null;
+
+      const invalidObjects = decryptedPdf.context.enumerateIndirectObjects()
+        .filter(([, object]) => object instanceof PDFInvalidObject);
+      const xrefStreamRef = finalXrefStreamRef(bytes);
+      // The parser re-reads the final xref stream with the encryption transform after already using it.
+      if (invalidObjects.some(([ref]) => ref.toString() !== xrefStreamRef)) return null;
+      return { kind: 'encrypted', document: decryptedPdf };
+    }
+
+    const validatedPdf = await PDFDocument.load(bytes, {
+      updateMetadata: false,
+      throwOnInvalidObject: true,
+    });
+    if (validatedPdf.isEncrypted ||
+      validatedPdf.context.enumerateIndirectObjects().some(([, object]) => object instanceof PDFInvalidObject) ||
+      validatedPdf.getPages().length !== pageCount) {
+      return null;
+    }
+    return { kind: 'unencrypted' };
+  } catch {
+    return null;
+  }
+};
+
+const prepareStoredOfficialPdfForDelivery = async (
+  bytes: Uint8Array,
+  issuanceId: unknown,
+): Promise<Uint8Array | Response> => {
+  const inspection = await inspectOfficialPdf(bytes);
+  if (inspection?.kind === 'unencrypted') return bytes;
+  if (inspection?.kind !== 'encrypted') {
+    console.error('The stored official PDF could not be verified for delivery.', {
+      operation: 'official_document.pdf.stored_verify',
+    });
+    return errorResponse('The stored official PDF could not be verified for safe delivery.', 502);
+  }
+
+  const safeIssuanceId = typeof issuanceId === 'string' && UUID_PATTERN.test(issuanceId)
+    ? issuanceId
+    : null;
+  console.warn('A legacy encrypted official PDF was found; converting an in-memory copy for delivery.', {
+    operation: 'official_document.pdf.legacy_encrypted',
+    issuance_id: safeIssuanceId,
+    stored_object_updated: false,
+  });
+
+  try {
+    const legacyPdf = inspection.document;
+    const pageCount = legacyPdf.getPages().length;
+    if (pageCount === 0) {
+      return errorResponse('The legacy Official PDF has no valid pages.', 502);
+    }
+    const unencryptedPdf = await PDFDocument.create();
+    const pages = await unencryptedPdf.copyPages(legacyPdf, legacyPdf.getPageIndices());
+    pages.forEach((page) => unencryptedPdf.addPage(page));
+    const unencryptedBytes = await unencryptedPdf.save();
+    if (!unencryptedBytes.length || unencryptedBytes.length > 10 * 1024 * 1024 ||
+      new TextDecoder().decode(unencryptedBytes.slice(0, 5)) !== '%PDF-') {
+      return errorResponse('The converted official PDF is empty, too large, or invalid.', 502);
+    }
+
+    const verifiedPdf = await PDFDocument.load(unencryptedBytes, {
+      updateMetadata: false,
+      throwOnInvalidObject: true,
+    });
+    if (verifiedPdf.isEncrypted ||
+      verifiedPdf.context.trailerInfo.Encrypt ||
+      verifiedPdf.context.enumerateIndirectObjects().some(([, object]) => object instanceof PDFInvalidObject) ||
+      verifiedPdf.getPages().length !== pageCount) {
+      console.error('The legacy official PDF conversion did not preserve an unencrypted document.', {
+        operation: 'official_document.pdf.legacy_conversion_verify',
+        issuance_id: safeIssuanceId,
+      });
+      return errorResponse('The legacy Official PDF could not be verified for unencrypted delivery.', 502);
+    }
+    return unencryptedBytes;
+  } catch (error) {
+    console.error('The legacy encrypted official PDF could not be converted for delivery.', {
+      operation: 'official_document.pdf.legacy_conversion',
+      issuance_id: safeIssuanceId,
+      error: messageOf(error),
+    });
+    return errorResponse('The legacy Official PDF is encrypted and could not be safely converted for delivery.', 502);
+  }
+};
+
 const generatePdfFromSnapshot = async (
   env: Env,
   snapshotValue: unknown,
 ): Promise<Uint8Array | Response> => {
-  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
-  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
-    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
-  }
   if (!snapshotValue || typeof snapshotValue !== 'object' || Array.isArray(snapshotValue)) {
     return errorResponse('The saved official document snapshot is invalid.', 500);
   }
@@ -1533,32 +1774,13 @@ const generatePdfFromSnapshot = async (
       new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
       return errorResponse('The generated official PDF is empty, too large, or invalid.', 500);
     }
-    return await protectOfficialPdfWithEnvironmentSecret(env, bytes);
+    return bytes;
   } catch (error) {
     console.error('Official PDF generation failed.', {
       operation: 'official_document.pdf.generate',
       error: messageOf(error),
     });
     return errorResponse('The official PDF could not be generated. Check saved settings and Worker logs.', 503);
-  }
-};
-
-const protectOfficialPdfWithEnvironmentSecret = async (
-  env: Env,
-  bytes: Uint8Array,
-): Promise<Uint8Array | Response> => {
-  const ownerPassword = env.OFFICIAL_PDF_OWNER_PASSWORD;
-  if (!ownerPassword || ownerPassword.length < MIN_OFFICIAL_PDF_OWNER_PASSWORD_LENGTH) {
-    console.error('Official PDF protection is unavailable because its owner-password secret is missing or too weak.');
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
-  }
-  try {
-    return await protectOfficialPdf(bytes, ownerPassword);
-  } catch {
-    console.error('Official PDF protection failed.', {
-      operation: 'official_document.pdf.protect',
-    });
-    return errorResponse('The official PDF could not be secured. Please try again later.', 503);
   }
 };
 
@@ -1583,7 +1805,7 @@ const ensureIssuedOfficialPdf = async (
     }
     if (storedKey) {
       const stored = await readPrivateR2Object(env, storedKey, 'official-documents');
-      if (!isResponse(stored)) return protectOfficialPdfWithEnvironmentSecret(env, stored.bytes);
+      if (!isResponse(stored)) return prepareStoredOfficialPdfForDelivery(stored.bytes, issuance.id);
       if (stored.status !== 404) return stored;
       if (issuance.issuance_type === 'payment_update') return stored;
     }
