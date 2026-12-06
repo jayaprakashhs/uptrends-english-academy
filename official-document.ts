@@ -1,14 +1,18 @@
 import {
+  PDFHexString,
   PDFDocument,
   PDFName,
+  PDFOperator,
+  PDFOperatorNames,
   PDFString,
   StandardFonts,
+  TextRenderingMode,
   rgb,
   type PDFFont,
   type PDFImage,
   type PDFPage,
 } from '@cantoo/pdf-lib';
-import fontkit from '@cantoo/fontkit';
+import fontkit, { type Font as FontkitFont } from '@cantoo/fontkit';
 import { formatJoiningDateForEmail } from './joining-information';
 import { SOCIAL_LINKS } from './src/lib/socialLinks';
 import type { Gender } from './gender';
@@ -106,6 +110,7 @@ export interface OfficialDocumentAssets {
   logo?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   graphic?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
   studentPhoto?: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
+  kannadaFonts?: { regular: Uint8Array; bold: Uint8Array };
 }
 
 export interface OfficialDocumentInput {
@@ -176,6 +181,22 @@ const splitTextSegments = (value: string): string[] => {
   return Array.from(value);
 };
 
+const KANNADA_SCRIPT = /[\u0C80-\u0CFF]/;
+
+export const containsKannadaText = (value: unknown): boolean => {
+  if (typeof value === 'string') return KANNADA_SCRIPT.test(value);
+  if (!value || typeof value !== 'object' || value instanceof Uint8Array) return false;
+  return Object.values(value).some(containsKannadaText);
+};
+
+const parseKannadaFont = (bytes: Uint8Array): FontkitFont => {
+  const parsedFont = fontkit.create(bytes);
+  if (!('layout' in parsedFont) || !('unitsPerEm' in parsedFont)) {
+    throw new Error('The configured Kannada font is not a single supported font.');
+  }
+  return parsedFont;
+};
+
 const colorFromHex = (value: string) => {
   const hex = value.replace('#', '');
   return rgb(
@@ -201,48 +222,35 @@ export async function generateOfficialPdf({
   pdf.registerFontkit(fontkit);
   let regular: PDFFont;
   let bold: PDFFont;
-  let kannadaRegular: PDFFont;
-  let kannadaBold: PDFFont;
-  try {
-    const [regularResponse, boldResponse] = await Promise.all([
-      fetch('https://fonts.gstatic.com/s/notosanskannada/v32/8vIs7xs32H97qzQKnzfeXycxXZyUmySvZWItmf1fe6TVmgop9ndpS-BqHEyGrDvNzSI.ttf'),
-      fetch('https://fonts.gstatic.com/s/notosanskannada/v32/8vIs7xs32H97qzQKnzfeXycxXZyUmySvZWItmf1fe6TVmgop9ndpS-BqHEyGrNzKzSI.ttf'),
-    ]);
-    if (!regularResponse.ok || !boldResponse.ok) throw new Error('Noto Sans Kannada fonts are unavailable');
-    kannadaRegular = await pdf.embedFont(await regularResponse.arrayBuffer(), { subset: true });
-    kannadaBold = await pdf.embedFont(await boldResponse.arrayBuffer(), { subset: true });
-    regular = await pdf.embedFont(
-      fontFamily === 'TimesRoman'
-        ? StandardFonts.TimesRoman
-        : fontFamily === 'Courier'
-          ? StandardFonts.Courier
-          : StandardFonts.Helvetica,
-    );
-    bold = await pdf.embedFont(
-      fontFamily === 'TimesRoman'
-        ? StandardFonts.TimesRomanBold
-        : fontFamily === 'Courier'
-          ? StandardFonts.CourierBold
-          : StandardFonts.HelveticaBold,
-    );
-  } catch {
-    regular = await pdf.embedFont(
-      fontFamily === 'TimesRoman'
-        ? StandardFonts.TimesRoman
-        : fontFamily === 'Courier'
-          ? StandardFonts.Courier
-          : StandardFonts.Helvetica,
-    );
-    bold = await pdf.embedFont(
-      fontFamily === 'TimesRoman'
-        ? StandardFonts.TimesRomanBold
-        : fontFamily === 'Courier'
-          ? StandardFonts.CourierBold
-          : StandardFonts.HelveticaBold,
-    );
-    kannadaRegular = regular;
-    kannadaBold = bold;
+  let kannadaRegular: PDFFont | null = null;
+  let kannadaBold: PDFFont | null = null;
+  let kannadaRegularLayout: FontkitFont | null = null;
+  let kannadaBoldLayout: FontkitFont | null = null;
+  const hasKannada = containsKannadaText({ settings, student, course, joiningInformation });
+  if (hasKannada) {
+    const kannadaFonts = assets?.kannadaFonts;
+    if (!kannadaFonts) {
+      throw new Error('Kannada text requires the bundled Noto Sans Kannada Regular and Bold fonts.');
+    }
+    kannadaRegularLayout = parseKannadaFont(kannadaFonts.regular);
+    kannadaBoldLayout = parseKannadaFont(kannadaFonts.bold);
+    kannadaRegular = await pdf.embedFont(kannadaFonts.regular, { subset: true });
+    kannadaBold = await pdf.embedFont(kannadaFonts.bold, { subset: true });
   }
+  regular = await pdf.embedFont(
+    fontFamily === 'TimesRoman'
+      ? StandardFonts.TimesRoman
+      : fontFamily === 'Courier'
+        ? StandardFonts.Courier
+        : StandardFonts.Helvetica,
+  );
+  bold = await pdf.embedFont(
+    fontFamily === 'TimesRoman'
+      ? StandardFonts.TimesRomanBold
+      : fontFamily === 'Courier'
+        ? StandardFonts.CourierBold
+        : StandardFonts.HelveticaBold,
+  );
   const colors = {
     orange: colorFromHex(settings.colors.orange),
     navy: colorFromHex(settings.colors.navy),
@@ -334,7 +342,7 @@ export async function generateOfficialPdf({
           height: logoImage.height * scale,
         });
       }
-      page.drawText(printable(settings.academyName), {
+      drawPdfText(page, settings.academyName, {
         x: margin + (logoImage ? 42 : 0),
         y: pageHeight - 31,
         size: 9.5,
@@ -362,6 +370,83 @@ export async function generateOfficialPdf({
     if (y - height < margin + (settings.layout.showFooter ? footerHeight + 8 : 10)) addPage();
   };
 
+  const fontForKannada = (font: PDFFont): { embedded: PDFFont; layout: FontkitFont } => {
+    const boldStyle = font === bold || font === kannadaBold;
+    const embedded = boldStyle ? kannadaBold : kannadaRegular;
+    const layout = boldStyle ? kannadaBoldLayout : kannadaRegularLayout;
+    if (!embedded || !layout) {
+      throw new Error('Noto Sans Kannada fonts are required to render Kannada text.');
+    }
+    return { embedded, layout };
+  };
+
+  const textWidth = (text: string, font: PDFFont, size: number): number => {
+    if (!KANNADA_SCRIPT.test(text)) return font.widthOfTextAtSize(text, size);
+    const { layout } = fontForKannada(font);
+    const run = layout.layout(text);
+    const advance = run.positions
+      ? run.positions.reduce((total, position) => total + position.xAdvance, 0)
+      : run.glyphs.reduce((total, glyph) => total + glyph.advanceWidth, 0);
+    return advance * size / layout.unitsPerEm;
+  };
+
+  const drawPdfText = (
+    target: PDFPage,
+    value: unknown,
+    options: Parameters<PDFPage['drawText']>[1] = {},
+  ): void => {
+    const text = printable(value);
+    if (!KANNADA_SCRIPT.test(text)) {
+      target.drawText(text, options);
+      return;
+    }
+
+    const requestedFont = options.font ?? regular;
+    const { embedded, layout } = fontForKannada(requestedFont);
+    const size = options.size ?? bodySize;
+    target.pushOperators(PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [
+      PDFName.of('Span'),
+      `<< /ActualText ${PDFHexString.fromText(text)} >>`,
+    ]));
+    target.drawText(text, {
+      ...options,
+      font: embedded,
+      renderMode: TextRenderingMode.Invisible,
+    });
+
+    const run = layout.layout(text);
+    const scale = size / layout.unitsPerEm;
+    let penX = 0;
+    let penY = 0;
+    const paths = run.glyphs.map((glyph, index) => {
+      const position = run.positions?.[index];
+      const xAdvance = position?.xAdvance ?? glyph.advanceWidth;
+      const yAdvance = position?.yAdvance ?? 0;
+      const path = glyph.path.commands.length
+        ? glyph.path.transform(
+          scale,
+          0,
+          0,
+          -scale,
+          (penX + (position?.xOffset ?? 0)) * scale,
+          (penY + (position?.yOffset ?? 0)) * scale,
+        ).toSVG()
+        : '';
+      penX += xAdvance;
+      penY += yAdvance;
+      return path;
+    }).filter(Boolean).join(' ');
+    if (paths) {
+      target.drawSvgPath(paths, {
+        x: options.x ?? 0,
+        y: options.y ?? 0,
+        color: options.color ?? colors.ink,
+        ...(options.opacity === undefined ? {} : { opacity: options.opacity }),
+      });
+    }
+    target.pushOperators(PDFOperator.of(PDFOperatorNames.EndMarkedContent));
+  };
+
   const drawWrapped = (
     value: unknown,
     x = margin,
@@ -375,22 +460,22 @@ export async function generateOfficialPdf({
     let line = '';
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      if (font.widthOfTextAtSize(candidate, size) > maxWidth && line) {
+      if (textWidth(candidate, font, size) > maxWidth && line) {
         ensureRoom(lineGap);
-        page.drawText(line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
+        drawPdfText(page, line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
         y -= lineGap;
         line = word;
       } else {
         line = candidate;
       }
-      if (font.widthOfTextAtSize(line, size) > maxWidth) {
+      if (textWidth(line, font, size) > maxWidth) {
         const characters = splitTextSegments(line);
         line = '';
         for (const character of characters) {
           const next = `${line}${character}`;
-          if (font.widthOfTextAtSize(next, size) > maxWidth && line) {
+          if (textWidth(next, font, size) > maxWidth && line) {
             ensureRoom(lineGap);
-            page.drawText(line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
+            drawPdfText(page, line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
             y -= lineGap;
             line = character;
           } else {
@@ -401,7 +486,7 @@ export async function generateOfficialPdf({
     }
     if (line) {
       ensureRoom(lineGap);
-      page.drawText(line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
+      drawPdfText(page, line, { x, y, size, font, color: options.color ?? colors.ink, maxWidth });
       y -= lineGap;
     }
     return y;
@@ -410,7 +495,7 @@ export async function generateOfficialPdf({
   const drawSectionTitle = (title: string) => {
     ensureRoom(32);
     page.drawRectangle({ x: margin, y: y - 15, width: 3, height: 17, color: colors.orange });
-    page.drawText(printable(title), {
+    drawPdfText(page, title, {
       x: margin + 11,
       y: y - 12,
       size: Math.max(headingSize, 10),
@@ -433,11 +518,11 @@ export async function generateOfficialPdf({
     const words = printable(value).split(/\s+/).filter(Boolean);
     for (const word of words) {
       let parts = [word];
-      if (font.widthOfTextAtSize(word, size) > maxWidth) {
+      if (textWidth(word, font, size) > maxWidth) {
         parts = [];
         let part = '';
         for (const character of splitTextSegments(word)) {
-          if (part && font.widthOfTextAtSize(`${part}${character}`, size) > maxWidth) {
+          if (part && textWidth(`${part}${character}`, font, size) > maxWidth) {
             parts.push(part);
             part = character;
           } else {
@@ -448,7 +533,7 @@ export async function generateOfficialPdf({
       }
       for (const part of parts) {
         const candidate = line ? `${line} ${part}` : part;
-        if (line && font.widthOfTextAtSize(candidate, size) > maxWidth) {
+        if (line && textWidth(candidate, font, size) > maxWidth) {
           lines.push(line);
           line = part;
         } else {
@@ -546,7 +631,7 @@ export async function generateOfficialPdf({
     const barBottom = top - 17;
     const barWidth = Math.min(
       contentWidth * 0.58,
-      Math.max(175, bold.widthOfTextAtSize(label, 9.5) + 52),
+      Math.max(175, textWidth(label, bold, 9.5) + 52),
     );
     drawRoundedRect(target, margin, barBottom, barWidth, barHeight, 7, colors.navy);
     if (settings.layout.showDecorations) {
@@ -557,7 +642,7 @@ export async function generateOfficialPdf({
       });
     }
     drawIcon(target, icon, margin + 7, barBottom + 3, 15, colors.white);
-    target.drawText(label, {
+    drawPdfText(target, label, {
       x: margin + 29,
       y: barBottom + 6.2,
       size: 9.5,
@@ -655,7 +740,7 @@ export async function generateOfficialPdf({
         borderWidth: 0.45,
       });
       cell.labelLines.forEach((line, lineIndex) => {
-        page.drawText(line, {
+        drawPdfText(page, line, {
           x: cellX + 9,
           y: y - 10 - lineIndex * 6.5,
           size: labelSize,
@@ -664,7 +749,7 @@ export async function generateOfficialPdf({
         });
       });
       cell.valueLines.forEach((line, lineIndex) => {
-        page.drawText(line, {
+        drawPdfText(page, line, {
           x: cellX + 9,
           y: y - 20 - lineIndex * lineGap,
           size: valueSize,
@@ -705,14 +790,14 @@ export async function generateOfficialPdf({
       height: fittedHeight,
     });
   }
-  page.drawText(academyName, {
+  drawPdfText(page, academyName, {
     x: academyX,
     y: academyNameY,
     size: academyNameFontSize,
     font: bold,
     color: colors.navy,
   });
-  page.drawText(printable(settings.motivationalTagline), {
+  drawPdfText(page, settings.motivationalTagline, {
     x: academyX,
     y: pageHeight - 59,
     size: 8,
@@ -736,7 +821,7 @@ export async function generateOfficialPdf({
   }
   const addressLines = wrapTextLines(settings.address, regular, 7.3, headerTextWidth);
   addressLines.slice(0, 2).forEach((line, index) => {
-    page.drawText(line, {
+    drawPdfText(page, line, {
       x: margin + 2,
       y: pageHeight - 105 - index * 9,
       size: 7.3,
@@ -747,7 +832,7 @@ export async function generateOfficialPdf({
   });
   const contactLine = [settings.phone, settings.email].filter(Boolean).join('   |   ');
   const contactY = pageHeight - (addressLines.length > 1 ? 128 : 119);
-  page.drawText(printable(contactLine), {
+  drawPdfText(page, contactLine, {
     x: margin + 2,
     y: contactY,
     size: 7.2,
@@ -755,7 +840,7 @@ export async function generateOfficialPdf({
     color: colors.navy,
     maxWidth: headerTextWidth,
   });
-  page.drawText('https://uptrendsenglishacademy.in', {
+  drawPdfText(page, 'https://uptrendsenglishacademy.in', {
     x: margin + 2,
     y: contactY - 9,
     size: 7.2,
@@ -785,10 +870,10 @@ export async function generateOfficialPdf({
   const headingWidth = contentWidth - 176;
   const titleSize = Math.min(
     settings.typography.titleSize,
-    headingWidth / Math.max(1, bold.widthOfTextAtSize(printable(settings.heading), settings.typography.titleSize)) *
+    headingWidth / Math.max(1, textWidth(printable(settings.heading), bold, settings.typography.titleSize)) *
       settings.typography.titleSize,
   );
-  page.drawText(printable(settings.heading), {
+  drawPdfText(page, settings.heading, {
     x: margin + 64,
     y: bannerBottom + 15,
     size: titleSize,
@@ -796,8 +881,8 @@ export async function generateOfficialPdf({
     color: colors.white,
     maxWidth: headingWidth,
   });
-  page.drawText(printable(settings.approvalMessage), {
-    x: pageWidth - margin - bold.widthOfTextAtSize(printable(settings.approvalMessage), 6.5) - 12,
+  drawPdfText(page, settings.approvalMessage, {
+    x: pageWidth - margin - textWidth(printable(settings.approvalMessage), bold, 6.5) - 12,
     y: bannerBottom + 16,
     size: 6.5,
     font: bold,
@@ -818,7 +903,7 @@ export async function generateOfficialPdf({
   const metadataY = bannerBottom - 17;
   const leftMetadata = `APPLICATION REFERENCE: ${printable(student.applicationNumber || '-')}`;
   const rightMetadata = `ADMISSION DATE: ${formattedAdmissionDate || '-'}`;
-  page.drawText(leftMetadata, {
+  drawPdfText(page, leftMetadata, {
     x: margin + 10,
     y: metadataY,
     size: 9.2,
@@ -832,7 +917,7 @@ export async function generateOfficialPdf({
     thickness: 1.1,
     color: colors.orange,
   });
-  page.drawText(rightMetadata, {
+  drawPdfText(page, rightMetadata, {
     x: pageWidth / 2 + 14,
     y: metadataY,
     size: 9.2,
@@ -841,7 +926,7 @@ export async function generateOfficialPdf({
     maxWidth: (contentWidth - 36) / 2,
   });
   if (settings.subtitle) {
-    page.drawText(printable(settings.subtitle), {
+    drawPdfText(page, settings.subtitle, {
       x: margin + 10,
       y: metadataY - 13,
       size: 7,
@@ -851,7 +936,7 @@ export async function generateOfficialPdf({
     });
   }
   if (previewOnly) {
-    page.drawText('PREVIEW ONLY - NOT AN OFFICIAL STUDENT DOCUMENT', {
+    drawPdfText(page, 'PREVIEW ONLY - NOT AN OFFICIAL STUDENT DOCUMENT', {
       x: pageWidth - margin - bold.widthOfTextAtSize('PREVIEW ONLY - NOT AN OFFICIAL STUDENT DOCUMENT', 5.5),
       y: metadataY - 23,
       size: 5.5,
@@ -935,7 +1020,7 @@ export async function generateOfficialPdf({
         color: colors.orange,
       });
     }
-    page.drawText(nameLines[0], {
+    drawPdfText(page, nameLines[0], {
       x: detailsX,
       y: detailsY,
       size: 12,
@@ -945,14 +1030,14 @@ export async function generateOfficialPdf({
     });
     detailsY -= 13;
     nameLines.slice(1).forEach((line) => {
-      page.drawText(line, { x: detailsX, y: detailsY, size: 12, font: bold, color: colors.navy });
+      drawPdfText(page, line, { x: detailsX, y: detailsY, size: 12, font: bold, color: colors.navy });
       detailsY -= 13;
     });
     fieldRows.forEach((row, rowIndex) => {
       const rowHeight = rowHeights[rowIndex];
       row.forEach((field, columnIndex) => {
         const fieldX = detailsX + columnIndex * (cellWidth + 18);
-        page.drawText(printable(field.label === 'Gender' ? 'Gender' : field.label.toUpperCase()), {
+        drawPdfText(page, printable(field.label === 'Gender' ? 'Gender' : field.label.toUpperCase()), {
           x: fieldX,
           y: detailsY - 1,
           size: 5.8,
@@ -961,7 +1046,7 @@ export async function generateOfficialPdf({
           maxWidth: cellWidth - 8,
         });
         field.valueLines.forEach((line, lineIndex) => {
-          page.drawText(line, {
+          drawPdfText(page, line, {
             x: fieldX,
             y: detailsY - 10 - lineIndex * 8,
             size: 7.2,
@@ -1002,7 +1087,7 @@ export async function generateOfficialPdf({
     drawSectionFrame(page, panelTop, panelBottom, settings.sectionHeadings.course, 'course');
     let courseY = panelTop - 37;
     nameLines.forEach((line) => {
-      page.drawText(line, {
+      drawPdfText(page, line, {
         x: margin + 14,
         y: courseY,
         size: 11.5,
@@ -1024,7 +1109,7 @@ export async function generateOfficialPdf({
             color: colors.orange,
           });
         }
-        page.drawText(detail.label, {
+        drawPdfText(page, detail.label, {
           x: cellX,
           y: courseY,
           size: 5.8,
@@ -1032,7 +1117,7 @@ export async function generateOfficialPdf({
           color: colors.muted,
         });
         detailLines[index].forEach((line, lineIndex) => {
-          page.drawText(line, {
+          drawPdfText(page, line, {
             x: cellX,
             y: courseY - 10 - lineIndex * 9,
             size: 7.4,
@@ -1080,7 +1165,7 @@ export async function generateOfficialPdf({
             color: colors.orange,
           });
         }
-        page.drawText(field.label, {
+        drawPdfText(page, field.label, {
           x: cellX,
           y: rowTop,
           size: 5.7,
@@ -1089,7 +1174,7 @@ export async function generateOfficialPdf({
           maxWidth: columnWidth - 18,
         });
         valueLines[index].forEach((line, lineIndex) => {
-          page.drawText(line, {
+          drawPdfText(page, line, {
             x: cellX,
             y: rowTop - 11 - lineIndex * 9,
             size: 7.2,
@@ -1111,7 +1196,7 @@ export async function generateOfficialPdf({
         y -= 31;
       }
       if (instructionHeadingPage !== pages.length) {
-        page.drawText('JOINING INSTRUCTIONS', {
+        drawPdfText(page, 'JOINING INSTRUCTIONS', {
           x: margin + 2,
           y: y - 8,
           size: 6,
@@ -1132,7 +1217,7 @@ export async function generateOfficialPdf({
         color: colors.white,
       });
       lines.forEach((line, lineIndex) => {
-        page.drawText(line, {
+        drawPdfText(page, line, {
           x: margin + 28,
           y: y - 13 - lineIndex * instructionLineGap,
           size: bodySize,
@@ -1151,7 +1236,8 @@ export async function generateOfficialPdf({
       .sort((left, right) => left.displayOrder - right.displayOrder);
     if (!activeTerms.length) return;
     const minimumY = margin + footerHeight + 10;
-    const lineGap = Math.max(9, bodySize * 1.35 * spacing);
+    const englishLineGap = Math.max(9, bodySize * 1.35 * spacing);
+    const kannadaLineGap = Math.max(11, bodySize * 1.6 * spacing);
     const sectionTitle = 'TERMS & CONDITIONS';
     addPage();
     const drawTermsHeading = () => {
@@ -1161,35 +1247,62 @@ export async function generateOfficialPdf({
     };
     drawTermsHeading();
     activeTerms.forEach((term, termIndex) => {
-      const lines: Array<{ text: string; title: boolean; gap: number; font: PDFFont }> = [];
+      const blocks: Array<{ text: string; title: boolean; gapBefore: number }> = [];
       if (term.title.trim()) {
-        const titleFont = /[\u0C80-\u0CFF]/.test(term.title) ? kannadaBold : bold;
-        wrapTextLines(term.title, titleFont, bodySize, contentWidth - 51)
-          .forEach((text) => lines.push({ text, title: true, gap: lineGap, font: titleFont }));
+        blocks.push({ text: term.title, title: true, gapBefore: 0 });
       }
-      term.description.replace(/\r\n?/g, '\n').split('\n').forEach((paragraph, paragraphIndex) => {
+      let blankLines = 0;
+      term.description.replace(/\r\n?/g, '\n').split('\n').forEach((paragraph) => {
         if (!paragraph.trim()) {
-          lines.push({ text: '', title: false, gap: lineGap * 0.55, font: kannadaRegular });
+          blankLines += 1;
         } else {
-          const paragraphFont = /[\u0C80-\u0CFF]/.test(paragraph) ? kannadaRegular : regular;
-          wrapTextLines(paragraph, paragraphFont, bodySize, contentWidth - 51)
-            .forEach((text) => lines.push({ text, title: false, gap: lineGap, font: paragraphFont }));
+          blocks.push({ text: paragraph, title: false, gapBefore: blankLines });
+          blankLines = 0;
         }
-        if (paragraphIndex < term.description.split(/\r\n?|\n/).length - 1 && paragraph.trim()) {
-          lines.push({ text: '', title: false, gap: lineGap * 0.35, font: kannadaRegular });
+      });
+      const orderedBlocks = [
+        ...blocks.filter((block) => KANNADA_SCRIPT.test(block.text)),
+        ...blocks.filter((block) => !KANNADA_SCRIPT.test(block.text)),
+      ];
+      const lines: Array<{ text: string; title: boolean; gap: number; font: PDFFont }> = [];
+      orderedBlocks.forEach((block) => {
+        if (block.gapBefore) {
+          lines.push({
+            text: '',
+            title: false,
+            gap: Math.min(block.gapBefore, 2) * englishLineGap * 0.35,
+            font: regular,
+          });
         }
+        const isKannada = KANNADA_SCRIPT.test(block.text);
+        const textFont = isKannada
+          ? fontForKannada(block.title ? bold : regular).embedded
+          : block.title ? bold : regular;
+        const lineGap = isKannada ? kannadaLineGap : englishLineGap;
+        wrapTextLines(block.text, textFont, bodySize, contentWidth - 51)
+          .forEach((text) => lines.push({ text, title: block.title, gap: lineGap, font: textFont }));
       });
       if (!lines.length) return;
       let lineIndex = 0;
       while (lineIndex < lines.length) {
-        const requiredMinimum = Math.min(42, lines[lineIndex].gap + 28);
-        if (y - requiredMinimum < minimumY) {
+        if (y - lines[lineIndex].gap - 22 < minimumY) {
           addPage();
           drawTermsHeading();
         }
-        const availableLines = Math.max(1, Math.floor((y - minimumY - 22) / lineGap));
-        const segment = lines.slice(lineIndex, lineIndex + availableLines);
-        const segmentHeight = 19 + segment.reduce((sum, line) => sum + line.gap, 0);
+        const availableHeight = y - minimumY - 19;
+        const segment: typeof lines = [];
+        let segmentHeight = 0;
+        while (lineIndex + segment.length < lines.length) {
+          const nextLine = lines[lineIndex + segment.length];
+          if (segment.length && segmentHeight + nextLine.gap > availableHeight) break;
+          segment.push(nextLine);
+          segmentHeight += nextLine.gap;
+          if (segmentHeight > availableHeight) break;
+        }
+        if (!segment.length) {
+          throw new Error('Unable to fit an official Terms & Conditions line within the page margins.');
+        }
+        segmentHeight += 19;
         const cardTop = y;
         const cardBottom = cardTop - segmentHeight;
         drawRoundedRect(page, margin, cardBottom, contentWidth, segmentHeight, 6, colors.white, colors.line, 0.65);
@@ -1212,7 +1325,7 @@ export async function generateOfficialPdf({
         let textY = cardTop - 13;
         segment.forEach((line) => {
           if (line.text) {
-            page.drawText(printable(line.text), {
+            drawPdfText(page, line.text, {
               x: margin + 31,
               y: textY,
               size: bodySize,
@@ -1291,7 +1404,7 @@ export async function generateOfficialPdf({
       }
       const taglineLines = wrapTextLines(settings.motivationalTagline, bold, 7.2, 146);
       taglineLines.slice(0, 4).forEach((line, lineIndex) => {
-        currentPage.drawText(line, {
+        drawPdfText(currentPage, line, {
           x: margin,
           y: 105 - lineIndex * 8.5,
           size: 7.2,
@@ -1299,7 +1412,7 @@ export async function generateOfficialPdf({
           color: colors.navy,
         });
       });
-      currentPage.drawText(printable(settings.academyName), {
+      drawPdfText(currentPage, settings.academyName, {
         x: margin,
         y: Math.max(70, 105 - taglineLines.slice(0, 4).length * 8.5 - 5),
         size: 6.5,
@@ -1308,7 +1421,7 @@ export async function generateOfficialPdf({
         maxWidth: 146,
       });
       const contactX = margin + 158;
-      currentPage.drawText(printable(settings.phone), {
+      drawPdfText(currentPage, settings.phone, {
         x: contactX,
         y: 104,
         size: 6.5,
@@ -1316,7 +1429,7 @@ export async function generateOfficialPdf({
         color: colors.navy,
         maxWidth: 145,
       });
-      currentPage.drawText(printable(settings.email), {
+      drawPdfText(currentPage, settings.email, {
         x: contactX,
         y: 92,
         size: 6.2,
@@ -1326,7 +1439,7 @@ export async function generateOfficialPdf({
       });
       const footerAddress = wrapTextLines(settings.address, regular, 5.7, 145);
       footerAddress.slice(0, 2).forEach((line, lineIndex) => {
-        currentPage.drawText(line, {
+        drawPdfText(currentPage, line, {
           x: contactX,
           y: 81 - lineIndex * 8,
           size: 5.7,
@@ -1335,7 +1448,7 @@ export async function generateOfficialPdf({
           maxWidth: 145,
         });
       });
-      currentPage.drawText(printable(settings.hours), {
+      drawPdfText(currentPage, settings.hours, {
         x: contactX,
         y: 63,
         size: 5.4,

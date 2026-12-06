@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+  containsKannadaText,
   generateOfficialPdf,
   isValidOfficialDocumentSettings,
   mergeOfficialDocumentSettings,
@@ -97,6 +98,28 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const errorResponse = (error: string, status: number, headers: Record<string, string> = {}) =>
   json({ error }, status, headers);
+
+const loadKannadaFonts = async (
+  env: Env,
+): Promise<{ regular: Uint8Array; bold: Uint8Array }> => {
+  const assetBinding = env.ASSETS;
+  if (!assetBinding) throw new Error('The static asset binding is unavailable for Kannada PDF fonts.');
+  const [regularResponse, boldResponse] = await Promise.all([
+    assetBinding.fetch(new Request('https://assets.local/assets/fonts/NotoSansKannada-Regular.ttf')),
+    assetBinding.fetch(new Request('https://assets.local/assets/fonts/NotoSansKannada-Bold.ttf')),
+  ]);
+  if (!regularResponse.ok || !boldResponse.ok) {
+    throw new Error('The bundled Noto Sans Kannada font assets could not be loaded.');
+  }
+  const [regular, bold] = await Promise.all([
+    regularResponse.arrayBuffer(),
+    boldResponse.arrayBuffer(),
+  ]);
+  return {
+    regular: new Uint8Array(regular),
+    bold: new Uint8Array(bold),
+  };
+};
 
 const getSupabaseUrl = (env: Env): string => env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
 
@@ -1454,7 +1477,7 @@ const generatePdfFromSnapshot = async (
     },
   };
   try {
-    const bytes = await generateOfficialPdf({
+    const pdfInput: Parameters<typeof generateOfficialPdf>[0] = {
       settings: pdfSettings,
       student: {
         fullName: application.student_name,
@@ -1485,7 +1508,19 @@ const generatePdfFromSnapshot = async (
       joiningInformation,
       assets,
       previewOnly: snapshot.preview_only === true,
-    });
+    };
+    if (containsKannadaText({
+      settings: pdfInput.settings,
+      student: pdfInput.student,
+      course: pdfInput.course,
+      joiningInformation: pdfInput.joiningInformation,
+    })) {
+      pdfInput.assets = {
+        ...assets,
+        kannadaFonts: await loadKannadaFonts(env),
+      };
+    }
+    const bytes = await generateOfficialPdf(pdfInput);
     if (!bytes.length || bytes.length > 10 * 1024 * 1024 ||
       new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') {
       return errorResponse('The generated official PDF is empty, too large, or invalid.', 500);
@@ -4542,7 +4577,7 @@ const previewOfficialDocument = async (
   }
   let bytes: Uint8Array;
   try {
-    bytes = await generateOfficialPdf({
+    const pdfInput: Parameters<typeof generateOfficialPdf>[0] = {
       settings,
       student: {
         fullName: 'Preview Student',
@@ -4570,7 +4605,19 @@ const previewOfficialDocument = async (
       },
       assets,
       previewOnly: true,
-    });
+    };
+    if (containsKannadaText({
+      settings: pdfInput.settings,
+      student: pdfInput.student,
+      course: pdfInput.course,
+      joiningInformation: pdfInput.joiningInformation,
+    })) {
+      pdfInput.assets = {
+        ...assets,
+        kannadaFonts: await loadKannadaFonts(env),
+      };
+    }
+    bytes = await generateOfficialPdf(pdfInput);
   } catch (error) {
     console.error('Official PDF preview generation failed.', { error: messageOf(error) });
     return errorResponse('The official PDF preview could not be generated.', 503);

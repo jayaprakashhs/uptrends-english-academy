@@ -182,7 +182,29 @@ async function dispatchWorkerApi(req: express.Request, res: express.Response) {
         ASSETS: {
           fetch: async (assetInput: RequestInfo | URL, init?: RequestInit) => {
             const assetRequest = new Request(assetInput, init);
-            const filename = legacyUploadFilenameFromMetadata(new URL(assetRequest.url).pathname);
+            const assetPath = new URL(assetRequest.url).pathname;
+            const kannadaFont = {
+              '/assets/fonts/NotoSansKannada-Regular.ttf': 'NotoSansKannada-Regular.ttf',
+              '/assets/fonts/NotoSansKannada-Bold.ttf': 'NotoSansKannada-Bold.ttf',
+            }[assetPath];
+            if (kannadaFont) {
+              try {
+                const bytes = await fs.promises.readFile(path.join(
+                  __dirname,
+                  'public',
+                  'assets',
+                  'fonts',
+                  kannadaFont,
+                ));
+                return new Response(bytes, { headers: { 'Content-Type': 'font/ttf' } });
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                  return new Response(null, { status: 404 });
+                }
+                throw error;
+              }
+            }
+            const filename = legacyUploadFilenameFromMetadata(assetPath);
             if (!filename) return new Response(null, { status: 404 });
             try {
               await fs.promises.access(path.join(LOCAL_UPLOADS_DIRECTORY, filename));

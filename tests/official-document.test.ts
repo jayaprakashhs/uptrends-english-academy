@@ -4,7 +4,13 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { PDFDict, PDFDocument as SecurePDFDocument, PDFName } from '@cantoo/pdf-lib';
+import {
+  PDFDict,
+  PDFDocument as SecurePDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFStream,
+} from '@cantoo/pdf-lib';
 import {
   DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
   mergeOfficialDocumentSettings,
@@ -44,12 +50,44 @@ const selectedCourse: OfficialCourse = {
   level: 'Intermediate',
 };
 
+const readKannadaFonts = async () => {
+  const [regular, bold] = await Promise.all([
+    readFile(new URL('../public/assets/fonts/NotoSansKannada-Regular.ttf', import.meta.url)),
+    readFile(new URL('../public/assets/fonts/NotoSansKannada-Bold.ttf', import.meta.url)),
+  ]);
+  return { regular: new Uint8Array(regular), bold: new Uint8Array(bold) };
+};
+
+const kannadaAssetBinding = async () => {
+  const fonts = await readKannadaFonts();
+  return {
+    fetch: async (input: RequestInfo | URL) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      if (path === '/assets/fonts/NotoSansKannada-Regular.ttf') {
+        return new Response(fonts.regular, { headers: { 'Content-Type': 'font/ttf' } });
+      }
+      if (path === '/assets/fonts/NotoSansKannada-Bold.ttf') {
+        return new Response(fonts.bold, { headers: { 'Content-Type': 'font/ttf' } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  };
+};
+
 const decodePdfStreams = (bytes: Uint8Array): string => {
   const source = Buffer.from(bytes).toString('latin1');
   const decodedStreams: string[] = [];
-  for (const match of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+  for (const match of source.matchAll(/stream\r?\n/g)) {
+    const streamStart = match.index! + match[0].length;
+    const dictionaryStart = source.lastIndexOf('<<', match.index);
+    const dictionary = source.slice(dictionaryStart, match.index);
+    const length = dictionary.match(/\/Length\s+(\d+)\b/)?.[1];
+    if (!length) continue;
     try {
-      decodedStreams.push(inflateSync(Buffer.from(match[1], 'latin1')).toString('latin1'));
+      decodedStreams.push(
+        inflateSync(Buffer.from(source.slice(streamStart, streamStart + Number(length)), 'latin1'))
+          .toString('latin1'),
+      );
     } catch {
       // Non-Flate streams do not contain the generated page commands.
     }
@@ -104,6 +142,68 @@ const decodePdfTextItems = (bytes: Uint8Array): Array<{ text: string; y: number 
       text: Buffer.from(match[2], 'hex').toString('latin1'),
       y: Number(match[1]),
     }));
+
+const extractUnicodePdfText = async (bytes: Uint8Array): Promise<string> => {
+  const pdf = await SecurePDFDocument.load(bytes);
+  return pdf.getPages().map((page) => {
+    const fontResources = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict);
+    const unicodeMaps = new Map<string, Map<string, string>>();
+    for (const [name, fontObject] of fontResources?.entries() ?? []) {
+      const font = pdf.context.lookup(fontObject, PDFDict);
+      const unicodeMap = font.lookupMaybe(PDFName.of('ToUnicode'), PDFStream);
+      if (!unicodeMap) continue;
+      const cmap = inflateSync(unicodeMap.getContents()).toString('latin1');
+      const glyphs = new Map<string, string>();
+      for (const entry of cmap.matchAll(/<([0-9a-f]+)>\s*<([0-9a-f]+)>/gi)) {
+        const unicode = entry[2].match(/.{4}/g)?.map((codeUnit) =>
+          Number.parseInt(codeUnit, 16),
+        ) ?? [];
+        glyphs.set(entry[1].toUpperCase(), String.fromCharCode(...unicode));
+      }
+      unicodeMaps.set(name.toString().slice(1), glyphs);
+    }
+
+    const contents = page.node.Contents();
+    const streamObjects = contents && 'size' in contents &&
+      typeof contents.size === 'function' && 'get' in contents &&
+      typeof contents.get === 'function'
+      ? Array.from({ length: contents.size() }, (_, index) => contents.get(index))
+      : contents ? [contents] : [];
+    const content = streamObjects.map((streamObject) => {
+      const stream = pdf.context.lookup(streamObject);
+      if (!stream || !('getContents' in stream) || typeof stream.getContents !== 'function') return '';
+      try {
+        return inflateSync(Buffer.from(stream.getContents())).toString('latin1');
+      } catch {
+        return '';
+      }
+    }).join('\n');
+    let activeFont = '';
+    let extracted = '';
+    for (const token of content.matchAll(
+      /(\/Span\s*<<\s*\/ActualText\s*<([0-9a-f]+)>\s*>>\s*BDC[\s\S]*?EMC)|\/([^\s/]+)\s+[\d.]+\s+Tf|<([0-9a-f]+)>\s*Tj/gi,
+    )) {
+      if (token[1]) {
+        extracted += `${extracted ? '\n' : ''}${PDFHexString.of(token[2]).decodeText()}`;
+        continue;
+      }
+      if (token[3]) {
+        activeFont = token[3];
+        continue;
+      }
+      const hex = token[4].toUpperCase();
+      const glyphMap = unicodeMaps.get(activeFont);
+      if (!glyphMap) {
+        extracted += Buffer.from(hex, 'hex').toString('latin1');
+        continue;
+      }
+      for (let index = 0; index < hex.length; index += 4) {
+        extracted += glyphMap.get(hex.slice(index, index + 4)) ?? '\uFFFD';
+      }
+    }
+    return extracted;
+  }).join('\n');
+};
 
 const makeWorkerEnv = (overrides: Record<string, unknown> = {}) => ({
   SUPABASE_URL: 'https://project.example',
@@ -529,28 +629,124 @@ test('official PDF header photo is 30 percent larger without overlapping header 
   assert.ok(placement, 'Expected the image to remain to the right of header text.');
 });
 
-test('official PDF embeds Kannada Unicode terms and mixed Kannada-English text', async () => {
-  const mixedTerms: OfficialTermAndCondition[] = [
+test('official PDF shapes seven Kannada conditions, preserves Unicode extraction, and embeds Noto fonts', async () => {
+  const longKannadaParagraph = Array.from(
+    { length: 24 },
+    (_, index) => `ದಾಖಲೆ ${index + 1}: ವಿದ್ಯಾರ್ಥಿಯು ನೀಡಿದ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಬೇಕು.`,
+  ).join(' ');
+  const pageBoundaryParagraph = Array.from(
+    { length: 42 },
+    (_, index) => `ಕನ್ನಡ ಷರತ್ತು ${index + 1}: ಎಲ್ಲಾ ಸೂಚನೆಗಳನ್ನು ಗಮನದಿಂದ ಓದಿ ಅನುಸರಿಸಬೇಕು.`,
+  ).join('\n');
+  const testTerms: OfficialTermAndCondition[] = [
     {
-      id: 'kannada-mixed',
-      title: 'Kannada Title - ಶಿರೋನಾಮೆ',
-      description: 'ನಿಮ್ಮ English ಅರ್ಜಿಯನ್ನು ಸಕ್ರೀಯಗೊಳಿಸಲಾಗಿದೆ.\n\n೧. ಅಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಉಳಿಯಬೇಕು.',
+      id: 'kannada-vowel-signs',
+      title: '',
+      description: 'ಅಕ್ಷರಗಳು, ಸ್ವರ ಚಿಹ್ನೆಗಳು ಮತ್ತು ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs and gunithakshara combinations must render correctly.',
       displayOrder: 0,
+      isActive: true,
+    },
+    {
+      id: 'kannada-ottaksharas',
+      title: '',
+      description: 'ಒತ್ತಕ್ಷರಗಳ ಉದಾಹರಣೆಗಳು: ಕ್ಕ, ಕ್ಷ, ತ್ತ, ಶ್ರ, ಪ್ರ, ಸ್ವ ಮತ್ತು ಜ್ಞ.\nOttaksharas and conjunct consonants must stay correctly shaped.',
+      displayOrder: 1,
+      isActive: true,
+    },
+    {
+      id: 'kannada-complex-sentence',
+      title: '',
+      description: 'ಅರ್ಜಿದಾರರು ಸಲ್ಲಿಸಿದ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಬೇಕು.\nApplicants must review and confirm the submitted information.',
+      displayOrder: 2,
+      isActive: true,
+    },
+    {
+      id: 'kannada-mixed-content',
+      title: '',
+      description: 'English ಮತ್ತು ಕನ್ನಡ ಒಂದೇ ವಾಕ್ಯದಲ್ಲಿ ಸ್ಪಷ್ಟವಾಗಿ ಕಾಣಬೇಕು.\nMixed Kannada and English content must remain readable.',
+      displayOrder: 3,
+      isActive: true,
+    },
+    {
+      id: 'kannada-long-paragraph',
+      title: '',
+      description: `${longKannadaParagraph}\nThe long English translation must wrap independently without clipping.`,
+      displayOrder: 4,
+      isActive: true,
+    },
+    {
+      id: 'kannada-multiple-lines',
+      title: '',
+      description: 'ಮೊದಲ ಕನ್ನಡ ಸಾಲು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nಎರಡನೇ ಕನ್ನಡ ಸಾಲಿನ ಚಿಹ್ನೆಗಳು ಸರಿಯಾಗಿ ಜೋಡಿಸಬೇಕು.\nThe English translation follows the Kannada condition.',
+      displayOrder: 5,
+      isActive: true,
+    },
+    {
+      id: 'kannada-page-boundary',
+      title: '',
+      description: `${pageBoundaryParagraph}\nThe final English translation remains available after page breaks.`,
+      displayOrder: 6,
       isActive: true,
     },
   ];
   const bytes = await generateOfficialPdf({
-    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: mixedTerms },
+    settings: { ...DEFAULT_OFFICIAL_DOCUMENT_SETTINGS, termsAndConditions: testTerms },
     student,
     course: selectedCourse,
+    assets: { kannadaFonts: await readKannadaFonts() },
   });
   const pdf = await PDFDocument.load(bytes);
-  const fontNames = pdf.context.enumerateIndirectObjects()
+  const extractedText = await extractUnicodePdfText(bytes);
+  const normalizedExtractedText = extractedText.replace(/\s+/g, ' ');
+  assert.ok(
+    normalizedExtractedText.includes('ಅಕ್ಷರಗಳು, ಸ್ವರ ಚಿಹ್ನೆಗಳು ಮತ್ತು ಗುಣಿತಾಕ್ಷರಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.'),
+    'ActualText must preserve the original Kannada character order.',
+  );
+  const pdfObjects = pdf.context.enumerateIndirectObjects()
     .map(([, object]) => String(object))
     .join('\n');
-  assert.match(fontNames, /NotoSansKannada|BaseFont|FontDescriptor/i);
+  const decodedStreams = decodePdfStreams(bytes).toLowerCase();
+  assert.match(pdfObjects, /NotoSansKannada/i);
+  assert.match(pdfObjects, /\/FontFile2\b/);
+  assert.match(decodedStreams, /begincmap/);
+  assert.match(decodedStreams, /3 tr/);
+  assert.match(decodedStreams, /\/actualtext\s*<feff0c85/);
   assert.doesNotMatch(Buffer.from(bytes).toString('latin1'), /\uFFFD|��/);
-  assert.ok(pdf.getPageCount() >= 2);
+  assert.ok(pdf.getPageCount() >= 3, 'Long Kannada conditions should flow across page boundaries.');
+  for (const [kannada, english] of [
+    ['ಸ್ವರ ಚಿಹ್ನೆಗಳು', 'Vowel signs and gunithakshara combinations'],
+    ['ಒತ್ತಕ್ಷರಗಳ ಉದಾಹರಣೆಗಳು', 'Ottaksharas and conjunct consonants'],
+    ['ಅರ್ಜಿದಾರರು ಸಲ್ಲಿಸಿದ ಮಾಹಿತಿಯನ್ನು', 'Applicants must review and confirm'],
+    ['English ಮತ್ತು ಕನ್ನಡ ಒಂದೇ ವಾಕ್ಯದಲ್ಲಿ', 'Mixed Kannada and English content'],
+    ['ದಾಖಲೆ 1:', 'The long English translation must wrap independently'],
+    ['ಮೊದಲ ಕನ್ನಡ ಸಾಲು', 'The English translation follows the Kannada condition'],
+    ['ಕನ್ನಡ ಷರತ್ತು 1:', 'The final English translation remains available'],
+  ]) {
+    const kannadaIndex = normalizedExtractedText.indexOf(kannada);
+    const englishIndex = normalizedExtractedText.indexOf(english);
+    assert.ok(kannadaIndex >= 0, `Expected extracted Unicode text for ${kannada}.`);
+    assert.ok(englishIndex > kannadaIndex, `Expected ${english} after its Kannada condition.`);
+  }
+  for (const text of [
+    'ಸ್ವರ ಚಿಹ್ನೆಗಳು',
+    'ಗುಣಿತಾಕ್ಷರಗಳು',
+    'ಒತ್ತಕ್ಷರಗಳ',
+    'ಅರ್ಜಿದಾರರು',
+    'English',
+    'vowel signs',
+    'conjunct consonants',
+    'The final English translation remains available after page breaks.',
+  ]) {
+    for (const character of text) {
+      if (!/[\u0C80-\u0CFF]/.test(character)) continue;
+      if (/\s/.test(character)) continue;
+      const codePoint = character.codePointAt(0)!.toString(16).padStart(4, '0');
+      assert.ok(decodedStreams.includes(codePoint), `Expected a ToUnicode mapping for ${character}.`);
+    }
+  }
+  const pages = pdf.getPages();
+  assert.ok(pages.length > 2);
+  assert.ok(pages.every((pdfPage) => pdfPage.getWidth() === 595.28 && pdfPage.getHeight() === 841.89));
 });
 
 test('official PDF prints only active terms in saved order and preserves paragraph breaks', async () => {
@@ -765,7 +961,7 @@ test('official PDF preview loads the latest saved terms and settings without que
     termsAndConditions: [{
       id: 'saved-clause',
       title: 'Latest saved clause',
-      description: 'Latest saved clause text.',
+      description: 'ಸ್ವರ ಚಿಹ್ನೆಗಳು ಸರಿಯಾಗಿ ಕಾಣಬೇಕು.\nVowel signs must remain searchable.',
       displayOrder: 0,
       isActive: true,
     }],
@@ -778,13 +974,18 @@ test('official PDF preview loads the latest saved terms and settings without que
   }, async () => {
     const response = await handleApiRequest(
       authorizedRequest('/api/admin/official-document/preview', 'POST', {}),
-      makeWorkerEnv(),
+      makeWorkerEnv({ ASSETS: await kannadaAssetBinding() }),
     );
     assert.equal(response.status, 200);
-    const text = decodePdfText(new Uint8Array(await response.arrayBuffer()));
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const text = decodePdfText(bytes);
+    const pdfObjects = (await PDFDocument.load(bytes)).context.enumerateIndirectObjects()
+      .map(([, object]) => String(object))
+      .join('\n');
     assert.match(text, /Preview Student/);
     assert.match(text, /Latest saved preview subtitle/);
-    assert.match(text, /Latest saved clause text/);
+    assert.match(pdfObjects, /NotoSansKannada/i);
+    assert.match(pdfObjects, /\/FontFile2\b/);
     assert.doesNotMatch(text, /Test Learner|UEA-STU-2026-0001/);
   });
 });
