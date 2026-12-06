@@ -220,7 +220,6 @@ async function dispatchWorkerApi(req: express.Request, res: express.Response) {
         RESEND_API_KEY,
         RESEND_FROM_EMAIL,
         APPLICATION_NOTIFICATION_EMAIL,
-        OFFICIAL_PDF_OWNER_PASSWORD: process.env.OFFICIAL_PDF_OWNER_PASSWORD,
       },
     );
     res.status(workerResponse.status);

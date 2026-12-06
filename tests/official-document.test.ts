@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -8,6 +7,7 @@ import {
   PDFDict,
   PDFDocument as SecurePDFDocument,
   PDFHexString,
+  PDFInvalidObject,
   PDFName,
   PDFStream,
 } from '@cantoo/pdf-lib';
@@ -19,7 +19,6 @@ import {
   type OfficialStudent,
   type OfficialTermAndCondition,
 } from '../official-document';
-import { protectOfficialPdf } from '../official-document-security';
 import { SOCIAL_LINKS } from '../src/lib/socialLinks';
 import { handleApiRequest } from '../worker-api';
 
@@ -248,7 +247,6 @@ const makeWorkerEnv = (overrides: Record<string, unknown> = {}) => ({
   SUPABASE_URL: 'https://project.example',
   SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
   RESEND_API_KEY: 'test-resend-key',
-  OFFICIAL_PDF_OWNER_PASSWORD: randomBytes(32).toString('hex'),
   APPLICATION_MEDIA: {
     get: async (key: string) => {
       if (key !== photoKey) return null;
@@ -370,8 +368,7 @@ test('official admission PDF displays the saved gender and omits it for legacy r
   assert.doesNotMatch(decodePdfText(legacyBytes), /Gender/);
 });
 
-test('official PDF encryption keeps every page and watermark while restricting permissions', async () => {
-  const ownerPassword = randomBytes(32).toString('hex');
+test('official PDFs open without encryption and preserve pages and watermark', async () => {
   const longDescription = Array.from(
     { length: 700 },
     (_, index) => `Approved clause sentence ${index + 1} preserves its complete wording.`,
@@ -392,36 +389,16 @@ test('official PDF encryption keeps every page and watermark while restricting p
     assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
   });
   const originalPdf = await PDFDocument.load(originalBytes);
-  const protectedBytes = await protectOfficialPdf(originalBytes, ownerPassword);
-  const encryptedPdf = await SecurePDFDocument.load(protectedBytes, { ignoreEncryption: true });
-  const readablePdf = await SecurePDFDocument.load(protectedBytes, { password: '' });
-  const protectedSource = Buffer.from(protectedBytes).toString('latin1');
-  const permissionFlags = Number(protectedSource.match(/\/P\s+(-?\d+)/)?.[1]);
+  const readablePdf = await SecurePDFDocument.load(originalBytes, { password: '' });
   const watermarkResources = readablePdf.getPages()[0]?.node.Resources();
   const watermarkObjects = watermarkResources?.lookupMaybe(PDFName.of('XObject'), PDFDict);
 
-  assert.equal(encryptedPdf.isEncrypted, true);
+  assert.equal(originalPdf.isEncrypted, false, 'official PDFs must not be encrypted');
   assert.equal(readablePdf.isEncrypted, false, 'students must be able to open the PDF without a password');
-  assert.equal(encryptedPdf.getPageCount(), originalPdf.getPageCount());
   assert.equal(readablePdf.getPageCount(), originalPdf.getPageCount());
   assert.ok(readablePdf.getPageCount() > 1);
   assert.ok((watermarkObjects?.asMap().size || 0) > 0);
-  assert.match(protectedSource, /\/R\s+6/);
-  assert.match(protectedSource, /\/V\s+5/);
-  assert.notEqual(permissionFlags, 0);
-  assert.equal(permissionFlags & 4, 4, 'printing must be allowed');
-  assert.equal(permissionFlags & 2048, 2048, 'high-resolution printing must be allowed');
-  assert.equal(permissionFlags & 8, 0, 'content modification must be restricted');
-  assert.equal(permissionFlags & 16, 0, 'copying and extraction must be restricted');
-  assert.equal(permissionFlags & 32, 0, 'annotations must be restricted');
-  assert.equal(permissionFlags & 256, 0, 'form filling must be restricted');
-  assert.equal(permissionFlags & 512, 0, 'accessibility extraction must be restricted');
-  assert.equal(permissionFlags & 1024, 0, 'page/document assembly must be restricted');
-  assert.equal(protectedSource.includes(ownerPassword), false);
-  await assert.rejects(
-    () => protectOfficialPdf(originalBytes, randomBytes(12).toString('hex')),
-    /owner-password secret is missing or too weak/,
-  );
+  assert.doesNotMatch(Buffer.from(originalBytes).toString('latin1'), /\/Encrypt\b/, 'editing, copying and printing must not be restricted by PDF encryption');
 });
 
 test('official PDF formats the joining date as an ordinal calendar date', async () => {
@@ -1439,7 +1416,6 @@ test('approval attaches and stores the PDF generated from the immutable issuance
     const body = await response.json() as { student_id: string; pdf_attached: boolean };
     assert.equal(body.student_id, student.studentId);
     assert.equal(body.pdf_attached, true);
-    assert.equal(JSON.stringify(body).includes(String(env.OFFICIAL_PDF_OWNER_PASSWORD)), false);
   });
 
   assert.equal(uploaded.length, 1);
@@ -2191,7 +2167,11 @@ test('approved students can receive repeated current Official PDF resends with a
     assert.equal(email.to, student.email);
     const attachments = email.attachments as Array<{ content: string }>;
     assert.equal(attachments.length, 1);
-    const pdfText = await decodeOfficialPdfText(new Uint8Array(Buffer.from(attachments[0].content, 'base64')));
+    const pdfBytes = new Uint8Array(Buffer.from(attachments[0].content, 'base64'));
+    const resentPdf = await SecurePDFDocument.load(pdfBytes);
+    assert.equal(resentPdf.isEncrypted, false);
+    assert.doesNotMatch(Buffer.from(pdfBytes).toString('latin1'), /\/Encrypt\b/);
+    const pdfText = await decodeOfficialPdfText(pdfBytes);
     assert.match(pdfText, /CURRENT SAVED RESEND HEADING/);
     assert.match(pdfText, /This currently saved clause must appear on each resent official PDF/);
     assert.match(pdfText, /IELTS Preparation/);
@@ -3471,7 +3451,7 @@ test('regenerated issued PDFs omit the visible version label', async () => {
   assert.equal(r2Writes, 0);
 });
 
-test('ready issuance protects its historical PDF for delivery without overwriting the stored file', async () => {
+test('ready issuance returns its unencrypted historical PDF without overwriting the stored file', async () => {
   const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
   const storedPdf = await generateOfficialPdf({
     settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
@@ -3540,14 +3520,278 @@ test('ready issuance protects its historical PDF for delivery without overwritin
     );
     assert.equal(response.status, 200);
     const output = new Uint8Array(await response.arrayBuffer());
-    assert.notDeepEqual(output, storedPdf);
-    assert.equal((await SecurePDFDocument.load(output, { ignoreEncryption: true })).isEncrypted, true);
+    assert.deepEqual(output, storedPdf);
+    assert.equal((await SecurePDFDocument.load(output, { ignoreEncryption: true })).isEncrypted, false);
     assert.equal((await SecurePDFDocument.load(output, { password: '' })).getPageCount(), 1);
     assert.equal((await PDFDocument.load(storedPdf)).getPageCount(), 1);
   });
 
   assert.equal(r2Reads, 1);
   assert.equal(r2Writes, 0);
+  assert.equal(databaseUpdates, 0);
+});
+
+test('malformed encrypted PDFs with recovered invalid objects fail before conversion', async () => {
+  const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
+  const malformedDocument = await SecurePDFDocument.create();
+  malformedDocument.addPage();
+  const malformedObjectRef = malformedDocument.context.register(PDFName.of('MalformedFixture'));
+  malformedDocument.catalog.set(PDFName.of('TestExtension'), malformedObjectRef);
+  malformedDocument.encrypt({
+    ownerPassword: 'legacy-official-pdf-owner-password',
+    userPassword: '',
+    algorithm: 'AES-256',
+  });
+  const validStructure = await malformedDocument.save({ useObjectStreams: false });
+  const malformedObjectOffset = Buffer.from(validStructure).indexOf(Buffer.from('/MalformedFixture'));
+  assert.notEqual(malformedObjectOffset, -1);
+  const malformedPdf = new Uint8Array(validStructure);
+  malformedPdf[malformedObjectOffset] = '#'.charCodeAt(0);
+
+  const toleratedPdf = await SecurePDFDocument.load(malformedPdf, {
+    password: '',
+    updateMetadata: false,
+    throwOnInvalidObject: false,
+  });
+  assert.equal(toleratedPdf.isEncrypted, false);
+  assert.equal(toleratedPdf.getPageCount(), 1);
+  assert.ok(toleratedPdf.context.enumerateIndirectObjects()
+    .some(([, object]) => object instanceof PDFInvalidObject));
+
+  let r2Reads = 0;
+  let r2Writes = 0;
+  let r2Deletes = 0;
+  let databaseUpdates = 0;
+  const env = makeWorkerEnv({
+    APPLICATION_MEDIA: {
+      get: async (requestedKey: string) => {
+        assert.equal(requestedKey, key);
+        r2Reads += 1;
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(malformedPdf);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'application/pdf' },
+        };
+      },
+      put: async () => {
+        r2Writes += 1;
+      },
+      delete: async () => {
+        r2Deletes += 1;
+      },
+      list: async () => ({ objects: [] }),
+    },
+  });
+
+  await withAdminFetch('super_admin', async (request, url) => {
+    if (!url.pathname.endsWith('/official_document_issuances')) {
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    }
+    if (request.method === 'PATCH') databaseUpdates += 1;
+    return Response.json([{
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      application_id: applicationId,
+      application_reference: student.applicationNumber,
+      version_number: 1,
+      status: 'ready',
+      pdf_object_key: key,
+      snapshot: {
+        application: {
+          application_reference: student.applicationNumber,
+          student_id: student.studentId,
+          student_name: student.fullName,
+        },
+      },
+    }]);
+  }, async () => {
+    const response = await handleApiRequest(
+      authorizedRequest(`/api/admin/official-document/issued?application_id=${applicationId}&version=1`),
+      env,
+    );
+    assert.equal(response.status, 502);
+    assert.match((await response.json() as { error: string }).error, /could not be verified/i);
+  });
+
+  assert.equal(r2Reads, 1);
+  assert.equal(r2Writes, 0);
+  assert.equal(r2Deletes, 0);
+  assert.equal(databaseUpdates, 0);
+});
+
+test('unsupported encrypted PDFs that open with an empty password are rejected', async () => {
+  const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
+  const unsupportedDocument = await SecurePDFDocument.create();
+  unsupportedDocument.addPage();
+  unsupportedDocument.encrypt({
+    ownerPassword: 'unsupported-pdf-owner-password',
+    userPassword: '',
+    algorithm: 'AES-128',
+  });
+  const unsupportedPdf = await unsupportedDocument.save({ useObjectStreams: false });
+  const openedPdf = await SecurePDFDocument.load(unsupportedPdf, {
+    password: '',
+    updateMetadata: false,
+    throwOnInvalidObject: true,
+  });
+  assert.equal(openedPdf.isEncrypted, false, 'the fixture must be openable with an empty password');
+
+  let r2Reads = 0;
+  let r2Writes = 0;
+  let r2Deletes = 0;
+  let databaseUpdates = 0;
+  const env = makeWorkerEnv({
+    APPLICATION_MEDIA: {
+      get: async (requestedKey: string) => {
+        assert.equal(requestedKey, key);
+        r2Reads += 1;
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(unsupportedPdf);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'application/pdf' },
+        };
+      },
+      put: async () => {
+        r2Writes += 1;
+      },
+      delete: async () => {
+        r2Deletes += 1;
+      },
+      list: async () => ({ objects: [] }),
+    },
+  });
+
+  await withAdminFetch('super_admin', async (request, url) => {
+    if (!url.pathname.endsWith('/official_document_issuances')) {
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    }
+    if (request.method === 'PATCH') databaseUpdates += 1;
+    return Response.json([{
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      application_id: applicationId,
+      application_reference: student.applicationNumber,
+      version_number: 1,
+      status: 'ready',
+      pdf_object_key: key,
+      snapshot: {
+        application: {
+          application_reference: student.applicationNumber,
+          student_id: student.studentId,
+          student_name: student.fullName,
+        },
+      },
+    }]);
+  }, async () => {
+    const response = await handleApiRequest(
+      authorizedRequest(`/api/admin/official-document/issued?application_id=${applicationId}&version=1`),
+      env,
+    );
+    assert.equal(response.status, 502);
+    assert.match((await response.json() as { error: string }).error, /could not be verified/i);
+  });
+
+  assert.equal(r2Reads, 1);
+  assert.equal(r2Writes, 0);
+  assert.equal(r2Deletes, 0);
+  assert.equal(databaseUpdates, 0);
+});
+
+test('legacy encrypted stored PDFs are delivered unencrypted without changing R2', async () => {
+  const key = `official-documents/${applicationId}/v1-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.pdf`;
+  const originalPdf = await generateOfficialPdf({
+    settings: DEFAULT_OFFICIAL_DOCUMENT_SETTINGS,
+    student,
+    course: selectedCourse,
+    assets: { watermark: { bytes: pngBytes, mime: 'image/png' } },
+  });
+  const legacyDocument = await SecurePDFDocument.load(originalPdf, { ignoreEncryption: true });
+  legacyDocument.encrypt({
+    ownerPassword: 'legacy-official-pdf-owner-password',
+    userPassword: '',
+    algorithm: 'AES-256',
+  });
+  const legacyEncryptedPdf = await legacyDocument.save();
+  const originalR2Bytes = Uint8Array.from(legacyEncryptedPdf);
+  const originalPageCount = (await PDFDocument.load(originalPdf)).getPageCount();
+  let r2Reads = 0;
+  let r2Writes = 0;
+  let r2Deletes = 0;
+  let databaseUpdates = 0;
+  const env = makeWorkerEnv({
+    APPLICATION_MEDIA: {
+      get: async (requestedKey: string) => {
+        assert.equal(requestedKey, key);
+        r2Reads += 1;
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(legacyEncryptedPdf);
+              controller.close();
+            },
+          }),
+          httpMetadata: { contentType: 'application/pdf' },
+        };
+      },
+      put: async () => {
+        r2Writes += 1;
+      },
+      delete: async () => {
+        r2Deletes += 1;
+      },
+      list: async () => ({ objects: [] }),
+    },
+  });
+
+  await withAdminFetch('super_admin', async (request, url) => {
+    if (!url.pathname.endsWith('/official_document_issuances')) {
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    }
+    if (request.method === 'PATCH') databaseUpdates += 1;
+    return Response.json([{
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      application_id: applicationId,
+      application_reference: student.applicationNumber,
+      version_number: 1,
+      status: 'ready',
+      pdf_object_key: key,
+      snapshot: {
+        application: {
+          application_reference: student.applicationNumber,
+          student_id: student.studentId,
+          student_name: student.fullName,
+        },
+      },
+    }]);
+  }, async () => {
+    const response = await handleApiRequest(
+      authorizedRequest(`/api/admin/official-document/issued?application_id=${applicationId}&version=1`),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const output = new Uint8Array(await response.arrayBuffer());
+    const deliveredPdf = await SecurePDFDocument.load(output);
+    const watermarkObjects = deliveredPdf.getPages()[0]?.node.Resources()
+      ?.lookupMaybe(PDFName.of('XObject'), PDFDict);
+
+    assert.notDeepEqual(output, legacyEncryptedPdf);
+    assert.equal(deliveredPdf.isEncrypted, false);
+    assert.equal(deliveredPdf.getPageCount(), originalPageCount);
+    assert.ok((watermarkObjects?.asMap().size || 0) > 0);
+    assert.match(await decodeOfficialPdfText(output), /ADMISSION CONFIRMATION/);
+    assert.doesNotMatch(Buffer.from(output).toString('latin1'), /\/Encrypt\b/);
+    assert.deepEqual(legacyEncryptedPdf, originalR2Bytes, 'conversion must not mutate the source R2 bytes');
+  });
+
+  assert.equal(r2Reads, 1);
+  assert.equal(r2Writes, 0);
+  assert.equal(r2Deletes, 0);
   assert.equal(databaseUpdates, 0);
 });
 
