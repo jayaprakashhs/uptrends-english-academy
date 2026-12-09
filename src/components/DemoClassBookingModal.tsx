@@ -66,6 +66,12 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const dateOfBirthInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dialogRef = React.useRef<HTMLElement | null>(null);
+  const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  const submittingRef = React.useRef(submitting);
+  onCloseRef.current = onClose;
+  submittingRef.current = submitting;
   const contactValidation = useContactDuplicateValidation(form.email, form.mobile, isOpen);
   const availablePrograms = programs.filter((program) => program.is_published);
 
@@ -77,12 +83,57 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
       setSubmitted(false);
       return;
     }
+
+    const previousActiveElement = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousDocumentOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) onClose();
+      if (event.key === 'Escape' && !submittingRef.current) {
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      const focusableElements = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusableElements?.length) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+      if (!dialogRef.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? lastElement : firstElement).focus();
+      } else if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, submitting]);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousDocumentOverflow;
+      if (previousActiveElement?.isConnected && previousActiveElement !== document.body) {
+        previousActiveElement.focus();
+      } else {
+        document.querySelector<HTMLElement>('[aria-label="Open navigation menu"]')?.focus();
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -162,10 +213,11 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
       }}
     >
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="demo-class-modal-title"
-        className="max-h-[94svh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+        className="demo-class-booking-scrollbar max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-3rem)]"
       >
         <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-orange-100 bg-gradient-to-r from-orange-600 to-amber-500 p-5 text-white sm:p-6">
           <div>
@@ -175,6 +227,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
             </h2>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             disabled={submitting}

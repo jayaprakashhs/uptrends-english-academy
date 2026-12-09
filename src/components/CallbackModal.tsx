@@ -147,9 +147,9 @@ export const CallbackModal: React.FC<CallbackModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden">
+      <div className="callback-modal-scrollbar relative max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-slate-100 bg-white shadow-2xl sm:max-h-[calc(100dvh-3rem)]">
         {/* Header */}
-        <div className="bg-gradient-to-r from-orange-600 to-orange-500 px-6 py-5 text-white flex items-center justify-between">
+        <div className="sticky top-0 z-10 flex items-center justify-between bg-gradient-to-r from-orange-600 to-orange-500 px-6 py-5 text-white">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white/20 rounded-lg">
               <PhoneCall className="w-5 h-5 text-white" />

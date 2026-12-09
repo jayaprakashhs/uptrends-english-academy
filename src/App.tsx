@@ -95,6 +95,14 @@ export function App() {
   const adminExpiryHandled = useRef(false);
   const manualLogoutInProgress = useRef(false);
 
+  useEffect(() => {
+    if (isAdminHost) return;
+
+    const root = document.documentElement;
+    root.classList.add('public-site-scrollbar');
+    return () => root.classList.remove('public-site-scrollbar');
+  }, [isAdminHost]);
+
   const navigateToPage = useCallback((page: string, replace = false) => {
     if (isAdminHost) {
       const adminPage: AdminPage = page === 'admin' || page === 'admin-portal'
@@ -386,6 +394,7 @@ export function App() {
           currentPage={currentPage}
           setCurrentPage={navigateToPage}
           openCallbackModal={openCallbackModal}
+          openDemoClassModal={() => setDemoClassModalOpen(true)}
           branding={branding}
         />
       </div>

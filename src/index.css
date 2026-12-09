@@ -17,6 +17,54 @@
   font-display: swap;
 }
 
+.demo-class-booking-scrollbar,
+.callback-modal-scrollbar,
+html.public-site-scrollbar {
+  scrollbar-color: #102a56 #f1f5f9;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.public-site-scrollbar {
+  overflow-x: clip;
+}
+
+.callback-modal-scrollbar {
+  scroll-behavior: smooth;
+}
+
+.demo-class-booking-scrollbar:hover,
+.callback-modal-scrollbar:hover,
+html.public-site-scrollbar:hover {
+  scrollbar-color: #f97316 #f1f5f9;
+}
+
+.demo-class-booking-scrollbar::-webkit-scrollbar,
+.callback-modal-scrollbar::-webkit-scrollbar,
+html.public-site-scrollbar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.demo-class-booking-scrollbar::-webkit-scrollbar-track,
+.callback-modal-scrollbar::-webkit-scrollbar-track,
+html.public-site-scrollbar::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.demo-class-booking-scrollbar::-webkit-scrollbar-thumb,
+.callback-modal-scrollbar::-webkit-scrollbar-thumb,
+html.public-site-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid #f1f5f9;
+  border-radius: 9999px;
+  background: #102a56;
+}
+
+.demo-class-booking-scrollbar::-webkit-scrollbar-thumb:hover,
+.callback-modal-scrollbar::-webkit-scrollbar-thumb:hover,
+html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #f97316;
+}
+
 .kannada-content,
 .kannada-content textarea,
 .kannada-content input,

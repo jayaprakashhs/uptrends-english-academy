@@ -76,6 +76,7 @@ interface HeaderProps {
   currentPage: string;
   setCurrentPage: (page: string) => void;
   openCallbackModal: (programName?: string) => void;
+  openDemoClassModal: () => void;
   branding?: SiteBranding | null;
 }
 
@@ -83,6 +84,7 @@ export const Header: React.FC<HeaderProps> = ({
   currentPage,
   setCurrentPage,
   openCallbackModal,
+  openDemoClassModal,
   branding,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -240,14 +242,10 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
-              onClick={() => handleNavigate('apply')}
-              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold shadow-sm transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-700 motion-reduce:transition-none 2xl:px-4 ${
-                currentPage === 'apply'
-                  ? 'bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2'
-                  : 'bg-gradient-to-r from-orange-600 to-orange-500 text-white hover:from-orange-500 hover:to-orange-600 hover:shadow-md'
-              }`}
+              onClick={openDemoClassModal}
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-gradient-to-r from-orange-600 to-orange-500 px-3 py-2 text-sm font-bold text-white shadow-sm transition-all hover:from-orange-500 hover:to-orange-600 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-700 motion-reduce:transition-none 2xl:px-4"
             >
-              <span>Join Now</span>
+              <span>Book a Free Demo Class</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -330,10 +328,13 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               type="button"
-              onClick={() => handleNavigate('apply')}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openDemoClassModal();
+              }}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-3 text-base font-bold text-white shadow-sm"
             >
-              <span>Join Now</span>
+              <span>Book a Free Demo Class</span>
               <ArrowRight className="h-4 w-4" />
             </button>
 
