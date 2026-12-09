@@ -79,7 +79,7 @@ test('initial homepage HTML contains canonical and social preview metadata', () 
   const description =
     "Uptrend's English Academy offers simple, level-based Spoken English, Grammar, and Kids English classes. Small batches. More speaking practice. Faster results.";
   const image =
-    'https://pub-6d2c83b05d87448ea7a86eb3f863e6b5.r2.dev/branding/226b43ea-3ecb-4240-94d6-fc6057a64594.png';
+    "https://gpnfznwqwaokfzmozpxo.supabase.co/storage/v1/object/public/Uptrend's%20English%20Academy-photos/main_logo/UAE_main_logo_01.png";
 
   assert.match(indexHtml, /<link rel="canonical" href="https:\/\/uptrendsenglishacademy\.in\/" \/>/);
   assert.match(indexHtml, /<meta property="og:type" content="website" \/>/);
@@ -88,9 +88,9 @@ test('initial homepage HTML contains canonical and social preview metadata', () 
   assert.ok(indexHtml.includes(`<meta property="og:description" content="${description}" />`));
   assert.match(indexHtml, /<meta property="og:url" content="https:\/\/uptrendsenglishacademy\.in\/" \/>/);
   assert.ok(indexHtml.includes(`<meta property="og:image" content="${image}" />`));
-  assert.match(indexHtml, /<meta property="og:image:alt" content="Two smiling college students holding books against a warm cream background" \/>/);
-  assert.match(indexHtml, /<meta property="og:image:width" content="1126" \/>/);
-  assert.match(indexHtml, /<meta property="og:image:height" content="941" \/>/);
+  assert.match(indexHtml, /<meta property="og:image:alt" content="Uptrend&#39;s English Academy main logo" \/>|<meta property="og:image:alt" content="Uptrend's English Academy main logo" \/>/);
+  assert.match(indexHtml, /<meta property="og:image:width" content="1824" \/>/);
+  assert.match(indexHtml, /<meta property="og:image:height" content="862" \/>/);
   assert.match(indexHtml, /<meta name="twitter:card" content="summary_large_image" \/>/);
   assert.ok(indexHtml.includes(`<meta name="twitter:title" content="${title}" />`));
   assert.ok(indexHtml.includes(`<meta name="twitter:description" content="${description}" />`));
