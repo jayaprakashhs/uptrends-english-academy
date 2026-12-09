@@ -6,6 +6,7 @@ const viteConfig = await readFile(new URL('../vite.config.ts', import.meta.url),
 const workerSource = await readFile(new URL('../worker.ts', import.meta.url), 'utf8');
 const workerApiSource = await readFile(new URL('../worker-api.ts', import.meta.url), 'utf8');
 const serverSource = await readFile(new URL('../server.ts', import.meta.url), 'utf8');
+const indexHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const sitemap = await readFile(new URL('../public/sitemap.xml', import.meta.url), 'utf8');
 const robots = await readFile(new URL('../public/robots.txt', import.meta.url), 'utf8');
 const packageJson = JSON.parse(
@@ -71,4 +72,27 @@ test('public SEO files list only the canonical public homepage and identify the 
 test('Worker serves successful static asset responses instead of the SPA fallback', () => {
   assert.match(workerSource, /const assetResponse = await env\.ASSETS\.fetch\(request\);/);
   assert.match(workerSource, /if \(assetResponse\.status !== 404\) \{\s*return assetResponse;\s*\}/);
+});
+
+test('initial homepage HTML contains canonical and social preview metadata', () => {
+  const title = 'Speak English Fluently and Confidently in Davangere';
+  const description =
+    "Uptrend's English Academy offers simple, level-based Spoken English, Grammar, and Kids English classes. Small batches. More speaking practice. Faster results.";
+  const image =
+    'https://pub-6d2c83b05d87448ea7a86eb3f863e6b5.r2.dev/branding/226b43ea-3ecb-4240-94d6-fc6057a64594.png';
+
+  assert.match(indexHtml, /<link rel="canonical" href="https:\/\/uptrendsenglishacademy\.in\/" \/>/);
+  assert.match(indexHtml, /<meta property="og:type" content="website" \/>/);
+  assert.match(indexHtml, /<meta property="og:site_name" content="Uptrend&#39;s English Academy" \/>|<meta property="og:site_name" content="Uptrend's English Academy" \/>/);
+  assert.match(indexHtml, new RegExp(`<meta property="og:title" content="${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" />`));
+  assert.ok(indexHtml.includes(`<meta property="og:description" content="${description}" />`));
+  assert.match(indexHtml, /<meta property="og:url" content="https:\/\/uptrendsenglishacademy\.in\/" \/>/);
+  assert.ok(indexHtml.includes(`<meta property="og:image" content="${image}" />`));
+  assert.match(indexHtml, /<meta property="og:image:alt" content="Two smiling college students holding books against a warm cream background" \/>/);
+  assert.match(indexHtml, /<meta property="og:image:width" content="1126" \/>/);
+  assert.match(indexHtml, /<meta property="og:image:height" content="941" \/>/);
+  assert.match(indexHtml, /<meta name="twitter:card" content="summary_large_image" \/>/);
+  assert.ok(indexHtml.includes(`<meta name="twitter:title" content="${title}" />`));
+  assert.ok(indexHtml.includes(`<meta name="twitter:description" content="${description}" />`));
+  assert.ok(indexHtml.includes(`<meta name="twitter:image" content="${image}" />`));
 });
