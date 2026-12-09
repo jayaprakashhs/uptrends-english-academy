@@ -165,7 +165,7 @@ export const DemoClassBookingModal: React.FC<DemoClassBookingModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="demo-class-modal-title"
-        className="max-h-[94svh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+        className="max-h-[94svh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
       >
         <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-orange-100 bg-gradient-to-r from-orange-600 to-amber-500 p-5 text-white sm:p-6">
           <div>
