@@ -75,7 +75,7 @@ test('Worker serves successful static asset responses instead of the SPA fallbac
 });
 
 test('initial homepage HTML contains canonical and social preview metadata', () => {
-  const title = 'Speak English Fluently and Confidently in Davangere';
+  const title = "Uptrend's English Academy | Speak English Fluently and Confidently in Davangere";
   const description =
     "Uptrend's English Academy offers simple, level-based Spoken English, Grammar, and Kids English classes. Small batches. More speaking practice. Faster results.";
   const image =
