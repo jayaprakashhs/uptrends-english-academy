@@ -25,6 +25,7 @@ import {
 import { extractYouTubeId, getYouTubeThumbnail } from '../lib/youtube';
 import { ApplicationCTA } from '../components/ApplicationCTA';
 import { SociableKitGoogleReviews } from '../components/SociableKitGoogleReviews';
+import { AlumniCompaniesShowcase } from '../components/AlumniCompaniesShowcase';
 
 // Free Google Business Profile links; replace with the exact listing URL when verified.
 const GOOGLE_BUSINESS_URL =
@@ -448,6 +449,9 @@ export const Home: React.FC<HomeProps> = ({
             </div>
           ))}
       </section>
+
+      {/* ALUMNI WORKPLACES */}
+      <AlumniCompaniesShowcase />
 
       {/* WHY CHOOSE US */}
       <section

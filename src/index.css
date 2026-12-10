@@ -398,6 +398,173 @@ html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
   }
 }
 
+.alumni-showcase {
+  width: 100%;
+  overflow: hidden;
+  border-block: 1px solid #e2e8f0;
+  background:
+    linear-gradient(180deg, rgba(254,129,1,.035), transparent 35%),
+    #ffffff;
+  padding-block: clamp(2rem, 5vw, 3.5rem);
+}
+
+.alumni-showcase-header {
+  max-width: 48rem;
+  margin-inline: auto;
+  text-align: center;
+}
+
+.alumni-showcase-kicker {
+  display: inline-block;
+  margin-bottom: .5rem;
+  color: #029522;
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+
+.alumni-showcase-header h2 {
+  margin: 0;
+  color: #0f172a;
+  font-size: clamp(1.55rem, 4vw, 2.25rem);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  font-weight: 850;
+}
+
+.alumni-showcase-header p {
+  max-width: 42rem;
+  margin: .75rem auto 0;
+  color: #64748b;
+  font-size: clamp(.875rem, 2vw, 1rem);
+  line-height: 1.7;
+}
+
+.alumni-marquee-rows {
+  display: grid;
+  gap: .75rem;
+  margin-top: clamp(1.5rem, 4vw, 2.25rem);
+  width: 100%;
+}
+
+.alumni-marquee-row {
+  width: 100%;
+  overflow: hidden;
+}
+
+.alumni-marquee-row:hover .alumni-marquee-track {
+  animation-play-state: paused;
+}
+
+.alumni-marquee-track,
+.alumni-marquee-cycle,
+.alumni-marquee-sequence {
+  display: flex;
+  width: max-content;
+  align-items: center;
+}
+
+.alumni-marquee-cycle {
+  flex: none;
+}
+
+.alumni-marquee-sequence {
+  flex: none;
+  gap: .75rem;
+  padding-right: .75rem;
+}
+
+.alumni-marquee-right {
+  animation: alumni-marquee-right 58s linear infinite;
+}
+
+.alumni-marquee-left {
+  animation: alumni-marquee-left 66s linear infinite;
+}
+
+.alumni-logo-card {
+  display: flex;
+  width: clamp(10rem, 16vw, 13.5rem);
+  height: clamp(5.25rem, 8vw, 6.5rem);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 5px 16px rgb(15 23 42 / 7%);
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.alumni-logo-card:hover {
+  transform: translateY(-3px);
+  border-color: #fdba74;
+  box-shadow: 0 10px 24px rgb(15 23 42 / 11%);
+}
+
+.alumni-logo-card img {
+  display: block;
+  width: calc(100% - 2rem);
+  height: calc(100% - 1.5rem);
+  object-fit: contain;
+  object-position: center;
+  filter: saturate(.96);
+}
+
+.alumni-logo-fallback {
+  max-width: 80%;
+  color: #334155;
+  text-align: center;
+  font-size: .75rem;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+@keyframes alumni-marquee-right {
+  from { transform: translateX(-50%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes alumni-marquee-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (max-width: 640px) {
+  .alumni-marquee-rows {
+    gap: .625rem;
+  }
+
+  .alumni-marquee-sequence {
+    gap: .625rem;
+    padding-right: .625rem;
+  }
+
+  .alumni-logo-card {
+    width: 8.5rem;
+    height: 4.75rem;
+    border-radius: .75rem;
+  }
+
+  .alumni-logo-card img {
+    width: calc(100% - 1.25rem);
+    height: calc(100% - 1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alumni-marquee-track {
+    animation: none !important;
+  }
+
+  .alumni-logo-card {
+    transition: none;
+  }
+}
+
 /* ==============================
    Global page defaults
    ============================== */

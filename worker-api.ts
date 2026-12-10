@@ -479,6 +479,41 @@ const isResponse = (value: unknown): value is Response => value instanceof Respo
 const isAboutUsObjectKey = (value: unknown): value is string =>
   typeof value === 'string' && ABOUT_US_OBJECT_KEY_PATTERN.test(value);
 
+const ALUMNI_LOGO_OBJECT_KEY_PATTERN =
+  /^alumni-workplaces\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:svg|png|webp)$/;
+
+const readAlumniLogoAsset = async (
+  env: Env,
+  objectKey: string,
+): Promise<Response> => {
+  if (!ALUMNI_LOGO_OBJECT_KEY_PATTERN.test(objectKey)) {
+    return errorResponse('Invalid alumni logo key.', 400);
+  }
+  if (!env.PUBLIC_MEDIA?.get) {
+    return errorResponse('Public R2 media storage is not configured.', 503);
+  }
+  try {
+    const object = await env.PUBLIC_MEDIA.get(objectKey);
+    if (!object?.body) return errorResponse('Logo not found.', 404);
+    const extension = objectKey.split('.').pop()?.toLowerCase();
+    const contentType = extension === 'svg'
+      ? 'image/svg+xml'
+      : extension === 'png'
+        ? 'image/png'
+        : 'image/webp';
+    return new Response(object.body, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch {
+    return errorResponse('Unable to read the alumni logo.', 500);
+  }
+};
+
 const readAboutUsAsset = async (
   env: Env,
   objectKey: string,
@@ -4935,6 +4970,12 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const { data, error } = await supabase.from('site_branding').select('id,academy_name,tagline,logo_url,logo_alt,favicon_url,footer_logo_url,hero_photo_url,primary_orange,primary_green,updated_at').limit(1).maybeSingle();
       if (error) return errorResponse(`Unable to read branding: ${error.message}`, 500);
       return json(data || {});
+    }
+    if (pathname === '/api/alumni-workplaces/assets') {
+      if (method !== 'GET') return methodNotAllowed(['GET']);
+      const objectKey = new URL(request.url).searchParams.get('key');
+      if (!objectKey) return errorResponse('Invalid alumni logo key.', 400);
+      return readAlumniLogoAsset(env, objectKey);
     }
     if (pathname === '/api/about-us/assets') {
       if (method !== 'GET') return methodNotAllowed(['GET']);
