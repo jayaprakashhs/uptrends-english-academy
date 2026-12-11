@@ -443,14 +443,15 @@ html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
 
 .alumni-marquee-rows {
   display: grid;
-  gap: .75rem;
-  margin-top: clamp(1.5rem, 4vw, 2.25rem);
+  gap: .5rem;
+  margin-top: clamp(1.25rem, 3vw, 1.75rem);
   width: 100%;
 }
 
 .alumni-marquee-row {
   width: 100%;
   overflow: hidden;
+  touch-action: pan-y;
 }
 
 .alumni-marquee-row:hover .alumni-marquee-track {
@@ -471,28 +472,43 @@ html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
 
 .alumni-marquee-sequence {
   flex: none;
-  gap: .75rem;
-  padding-right: .75rem;
+  gap: .5rem;
+  padding-right: .5rem;
 }
 
 .alumni-marquee-right {
-  animation: alumni-marquee-right 58s linear infinite;
+  animation: alumni-marquee-right 54s linear infinite;
 }
 
 .alumni-marquee-left {
-  animation: alumni-marquee-left 66s linear infinite;
+  animation: alumni-marquee-left 62s linear infinite;
+}
+
+.alumni-marquee-right-slow {
+  animation: alumni-marquee-right 70s linear infinite;
+}
+
+.alumni-marquee-left-slow {
+  animation: alumni-marquee-left 78s linear infinite;
+}
+
+.alumni-marquee-right-faster {
+  animation: alumni-marquee-right 58s linear infinite;
 }
 
 .alumni-logo-card {
   display: flex;
-  width: clamp(10rem, 16vw, 13.5rem);
-  height: clamp(5.25rem, 8vw, 6.5rem);
+  width: clamp(8.25rem, 11vw, 10.5rem);
+  height: clamp(4.25rem, 6vw, 5rem);
   flex: none;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: .18rem;
   overflow: hidden;
+  padding: .35rem .45rem;
   border: 1px solid #e2e8f0;
-  border-radius: 1rem;
+  border-radius: .75rem;
   background: #fff;
   box-shadow: 0 5px 16px rgb(15 23 42 / 7%);
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
@@ -506,20 +522,56 @@ html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
 
 .alumni-logo-card img {
   display: block;
-  width: calc(100% - 2rem);
-  height: calc(100% - 1.5rem);
+  width: calc(100% - .75rem);
+  height: 70%;
+  max-height: 3.1rem;
   object-fit: contain;
   object-position: center;
   filter: saturate(.96);
 }
 
 .alumni-logo-fallback {
-  max-width: 80%;
+  max-width: 94%;
   color: #334155;
   text-align: center;
-  font-size: .75rem;
+  font-size: .64rem;
   font-weight: 800;
   line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.alumni-company-name {
+  display: block;
+  max-width: 100%;
+  min-height: 1.1rem;
+  color: #334155;
+  text-align: center;
+  font-size: .58rem;
+  font-weight: 800;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.alumni-illustration-card {
+  flex-direction: column;
+  gap: .18rem;
+  padding: .28rem .42rem;
+}
+
+.alumni-illustration-card img {
+  width: 72%;
+  height: 72%;
+  flex: 1 1 auto;
+  object-fit: contain;
+}
+
+.alumni-illustration-title {
+  max-width: 100%;
+  color: #0f172a;
+  text-align: center;
+  font-size: .58rem;
+  font-weight: 850;
+  line-height: 1.15;
   overflow-wrap: anywhere;
 }
 
@@ -535,23 +587,30 @@ html.public-site-scrollbar::-webkit-scrollbar-thumb:hover {
 
 @media (max-width: 640px) {
   .alumni-marquee-rows {
-    gap: .625rem;
+    gap: .375rem;
   }
 
   .alumni-marquee-sequence {
-    gap: .625rem;
-    padding-right: .625rem;
+    gap: .375rem;
+    padding-right: .375rem;
   }
 
   .alumni-logo-card {
-    width: 8.5rem;
-    height: 4.75rem;
-    border-radius: .75rem;
+    width: 7.25rem;
+    height: 4.25rem;
+    border-radius: .625rem;
+    padding: .25rem .35rem;
   }
 
   .alumni-logo-card img {
-    width: calc(100% - 1.25rem);
-    height: calc(100% - 1rem);
+    width: calc(100% - .5rem);
+    max-height: 2.65rem;
+  }
+
+  .alumni-company-name,
+  .alumni-illustration-title,
+  .alumni-logo-fallback {
+    font-size: .54rem;
   }
 }
 

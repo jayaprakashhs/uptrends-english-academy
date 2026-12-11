@@ -7,7 +7,23 @@ interface LogoCardProps {
 
 const LogoCard: React.FC<LogoCardProps> = ({ company }) => {
   const [failed, setFailed] = React.useState(false);
-  const showFallback = failed;
+  const showFallback = failed || company.logoAvailable === false;
+
+  if (company.illustration) {
+    return (
+      <article className="alumni-logo-card alumni-illustration-card" title={company.name}>
+        <img
+          src={company.imageUrl}
+          alt={company.altText || `${company.name} illustration`}
+          width="220"
+          height="96"
+          loading="lazy"
+          decoding="async"
+        />
+        <span className="alumni-illustration-title">{company.name}</span>
+      </article>
+    );
+  }
 
   return (
     <article className="alumni-logo-card" title={company.name}>
@@ -16,24 +32,37 @@ const LogoCard: React.FC<LogoCardProps> = ({ company }) => {
           {company.name}
         </span>
       ) : (
-        <img
-          src={company.imageUrl}
-          alt={company.name}
-          width="220"
-          height="96"
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
-        />
+        <>
+          <img
+            src={company.imageUrl}
+            alt={company.altText || `${company.name} official logo`}
+            width="220"
+            height="96"
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailed(true)}
+          />
+          <span className="alumni-company-name">{company.name}</span>
+        </>
       )}
     </article>
   );
 };
 
 export const AlumniCompaniesShowcase: React.FC = () => {
-  const midpoint = Math.ceil(alumniCompanies.length / 2);
-  const firstRow = alumniCompanies.slice(0, midpoint);
-  const secondRow = alumniCompanies.slice(midpoint);
+  const rowCount = 5;
+  const baseRowSize = Math.floor(alumniCompanies.length / rowCount);
+  const remainder = alumniCompanies.length % rowCount;
+  const getRow = (rowIndex: number) => {
+    const start = rowIndex * baseRowSize + Math.min(rowIndex, remainder);
+    const end = start + baseRowSize + (rowIndex < remainder ? 1 : 0);
+    return alumniCompanies.slice(start, end);
+  };
+  const firstRow = getRow(0);
+  const secondRow = getRow(1);
+  const thirdRow = getRow(2);
+  const fourthRow = getRow(3);
+  const fifthRow = getRow(4);
 
   const renderSequence = (companies: AlumniCompany[], row: number) =>
     companies.map((company) => <LogoCard key={`${row}-${company.id}`} company={company} />);
@@ -71,6 +100,24 @@ export const AlumniCompaniesShowcase: React.FC = () => {
           <div className="alumni-marquee-track alumni-marquee-left">
             {renderCycle(secondRow, 2)}
             {renderCycle(secondRow, 22, true)}
+          </div>
+        </div>
+        <div className="alumni-marquee-row" data-direction="right">
+          <div className="alumni-marquee-track alumni-marquee-right-slow">
+            {renderCycle(thirdRow, 3)}
+            {renderCycle(thirdRow, 23, true)}
+          </div>
+        </div>
+        <div className="alumni-marquee-row" data-direction="left">
+          <div className="alumni-marquee-track alumni-marquee-left-slow">
+            {renderCycle(fourthRow, 4)}
+            {renderCycle(fourthRow, 24, true)}
+          </div>
+        </div>
+        <div className="alumni-marquee-row" data-direction="right">
+          <div className="alumni-marquee-track alumni-marquee-right-faster">
+            {renderCycle(fifthRow, 5)}
+            {renderCycle(fifthRow, 25, true)}
           </div>
         </div>
       </div>

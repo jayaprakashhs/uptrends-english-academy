@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 96" role="img" aria-labelledby="title desc">
+  <title id="title">Assistant Professor – Government Job</title>
+  <desc id="desc">Professional academic illustration with a professor, books and a government institution.</desc>
+  <rect width="220" height="96" rx="12" fill="#fff"/>
+  <g stroke="#0f2747" stroke-width="3" stroke-linejoin="round">
+    <path d="M22 82h176" fill="none" stroke-linecap="round"/>
+    <path d="M38 38h84v44H38z" fill="#fff"/>
+    <path d="M32 38h96L80 18z" fill="#f97316"/>
+    <path d="M48 44v38M64 44v38M80 44v38M96 44v38M112 44v38" fill="none"/>
+  </g>
+  <g transform="translate(132 20)">
+    <circle cx="25" cy="17" r="12" fill="#f97316" stroke="#0f2747" stroke-width="3"/>
+    <path d="M8 51c2-15 10-23 17-23s15 8 17 23" fill="#fff" stroke="#0f2747" stroke-width="3"/>
+    <path d="M13 33l12 8 12-8" fill="none" stroke="#f97316" stroke-width="3"/>
+  </g>
+  <g stroke="#0f2747" stroke-width="3">
+    <rect x="151" y="64" width="38" height="9" rx="2" fill="#f97316"/>
+    <rect x="146" y="55" width="38" height="9" rx="2" fill="#fff"/>
+    <rect x="141" y="46" width="38" height="9" rx="2" fill="#0f2747"/>
+  </g>
+</svg>
