@@ -175,6 +175,14 @@ test('no employer entry remains in text-fallback state', () => {
   assert.deepEqual(textFallbackEmployers, []);
 });
 
+test('Axis Bank uses a valid replacement SVG rather than the malformed asset', () => {
+  const axisBank = alumniCompanies.find((company) => company.id === 'axis-bank');
+  assert.equal(axisBank?.objectKey, 'alumni-workplaces/axis-bank.svg');
+  assert.equal(axisBank?.imageUrl, `${PUBLIC_R2_ASSET_BASE_URL}/alumni-workplaces/axis-bank.svg`);
+  assert.equal(axisBank?.verificationStatus, 'trusted-reference');
+  assert.equal(axisBank?.logoAvailable, true);
+});
+
 test('official website favicon recovery updates the four verified employers', () => {
   const recovered = [
     ['smarsh', 'alumni-workplaces/smarsh.png'],
