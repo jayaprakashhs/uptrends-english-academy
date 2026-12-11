@@ -175,6 +175,23 @@ test('no employer entry remains in text-fallback state', () => {
   assert.deepEqual(textFallbackEmployers, []);
 });
 
+test('Suez Projects and Cycle Pure use corrected verified R2 assets exactly once', () => {
+  const expected = [
+    ['suez-projects', 'Suez Projects Private Limited', 'alumni-workplaces/suez-projects.svg', 'https://www.suez.com/-/media/suez-global/files/india/publication-docs/csr-policy-sppl.pdf'],
+    ['cycle-pure-agarbathies', 'Cycle Pure Agarbathies', 'alumni-workplaces/cycle-pure-agarbathies.png', 'https://www.nrrs.com/agarbathi/'],
+  ];
+  for (const [id, name, objectKey, sourceUrl] of expected) {
+    const matches = alumniCompanies.filter((company) => company.id === id);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].name, name);
+    assert.equal(matches[0].objectKey, objectKey);
+    assert.equal(matches[0].imageUrl, `${PUBLIC_R2_ASSET_BASE_URL}/${objectKey}`);
+    assert.equal(matches[0].sourceUrl, sourceUrl);
+    assert.equal(matches[0].logoAvailable, true);
+    assert.equal(matches[0].verificationStatus, 'official');
+  }
+});
+
 test('Axis Bank uses a valid replacement SVG rather than the malformed asset', () => {
   const axisBank = alumniCompanies.find((company) => company.id === 'axis-bank');
   assert.equal(axisBank?.objectKey, 'alumni-workplaces/axis-bank.svg');
