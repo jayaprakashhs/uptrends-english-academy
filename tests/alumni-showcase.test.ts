@@ -39,7 +39,7 @@ test('preserves the existing 18 alumni organizations and registers every added e
     'ntt-data',
     'strides',
   ];
-  assert.equal(alumniCompanies.length, 82);
+  assert.equal(alumniCompanies.length, 68);
   for (const id of existingIds) {
     assert.ok(alumniCompanies.some((company) => company.id === id), `missing existing organization: ${id}`);
   }
@@ -59,28 +59,20 @@ test('preserves the existing 18 alumni organizations and registers every added e
   assert.equal(blackstone?.sourceUrl, 'https://ir.blackstone.com/overview/default.aspx');
 });
 
-test('includes all 62 requested organizations and the two special illustrated categories', () => {
+test('includes the remaining identifiable requested organizations and the two special illustrated categories', () => {
   const requiredNames = [
     'Smarsh Software Company',
     'Axiro Semiconductor Pvt. Ltd.',
-    'Retouch IT Services Pvt. Ltd.',
     'CAE Flight Solutions',
     'Genpact India Pvt. Ltd.',
     'Deshpande Foundation',
-    'Pristine Pearl Pharma Pvt. Ltd.',
-    'IndusInd General Insurance Company Limited',
-    'Labour Department – Government Job',
-    'Chitradurga Medical College and Research Institute',
     'State Bank of India',
     'Union Bank of India',
     'Axis Bank',
     'Ujjivan Small Finance Bank Ltd.',
     'Suez Projects Private Limited',
     'Airtel Xstream',
-    'Tackle-D Private Limited',
-    'Government Hospital, Kuwait',
     'Cholamandalam Investment and Finance Company',
-    'Oraiyan Groups',
     'Utthunga Technologies Pvt. Ltd.',
     'Macleods Pharmaceuticals Ltd.',
     'Frontech Private Limited',
@@ -100,19 +92,15 @@ test('includes all 62 requested organizations and the two special illustrated ca
     'CMS Info Systems Ltd.',
     'Sadbhav Engineering Ltd.',
     'Chezzion Consulting Solutions',
-    'Ayu Healthcare and Diagnostics',
     'DealerSocket India Private Limited',
     'StoneX Group Inc.',
     'Country Delight',
     'Cognizant Technology Solutions',
     'Accenture',
-    'Sai Advertisers',
     'Vishal Mega Mart',
-    'Melodys Ambrosia Private Limited',
     'SBI Life Insurance Company Ltd.',
     'Linux Laboratories Private Limited',
     'Toshiba Software India Private Limited',
-    'Niwas Housing Finance Ltd.',
     'IBM India Private Limited',
     'Ogilvy',
     'DSV Logistics',
@@ -121,11 +109,29 @@ test('includes all 62 requested organizations and the two special illustrated ca
     'SILA Solutions Private Limited',
     'India STEM Foundation',
     'Zydus Healthcare Limited',
-    'Alcon Consulting Engineers (India) Pvt. Ltd.',
-    'ITZU International Pvt. Ltd.',
   ];
   for (const name of requiredNames) {
     assert.ok(alumniCompanies.some((company) => company.name === name), `missing requested organization: ${name}`);
+  }
+
+  const removedIds = [
+    'retouch-it-services',
+    'pristine-pearl-pharma',
+    'indusind-general-insurance',
+    'labour-department',
+    'chitradurga-medical-college',
+    'tackle-d',
+    'government-hospital-kuwait',
+    'oraiyan-groups',
+    'ayu-healthcare',
+    'sai-advertisers',
+    'melodys-ambrosia',
+    'niwas-housing-finance',
+    'alcon-consulting-engineers',
+    'itzu-international',
+  ];
+  for (const id of removedIds) {
+    assert.ok(!alumniCompanies.some((company) => company.id === id), `unresolved employer should be removed: ${id}`);
   }
 
   const advocates = alumniCompanies.find((company) => company.id === 'advocates');
@@ -144,6 +150,68 @@ test('alumni logo URLs never point to unintended third-party image hosts', () =>
     const url = new URL(company.imageUrl);
     assert.equal(url.origin, PUBLIC_R2_ASSET_BASE_URL);
     assert.equal(url.pathname, `/${company.objectKey}`);
+  }
+});
+
+test('LinkedIn profile-picture recovery updates Linux Laboratories and Frontech', () => {
+  const recovered = [
+    ['linux-laboratories', 'alumni-workplaces/linux-laboratories.png', 'https://in.linkedin.com/company/linuxlaboratories'],
+    ['frontech', 'alumni-workplaces/frontech.png', 'https://in.linkedin.com/company/frontechonline'],
+  ];
+  for (const [id, objectKey, sourceUrl] of recovered) {
+    const company = alumniCompanies.find((entry) => entry.id === id);
+    assert.equal(company?.objectKey, objectKey);
+    assert.equal(company?.imageUrl, `${PUBLIC_R2_ASSET_BASE_URL}/${objectKey}`);
+    assert.equal(company?.sourceUrl, sourceUrl);
+    assert.equal(company?.logoAvailable, true);
+    assert.equal(company?.verificationStatus, 'trusted-reference');
+  }
+});
+
+test('no employer entry remains in text-fallback state', () => {
+  const textFallbackEmployers = alumniCompanies.filter(
+    (company) => !company.illustration && company.logoAvailable === false,
+  );
+  assert.deepEqual(textFallbackEmployers, []);
+});
+
+test('official website favicon recovery updates the four verified employers', () => {
+  const recovered = [
+    ['smarsh', 'alumni-workplaces/smarsh.png'],
+    ['axiro-semiconductor', 'alumni-workplaces/axiro-semiconductor.png'],
+    ['decotales-interior', 'alumni-workplaces/decotales-interior.png'],
+    ['chezzion-consulting', 'alumni-workplaces/chezzion-consulting.png'],
+  ];
+  for (const [id, objectKey] of recovered) {
+    const company = alumniCompanies.find((entry) => entry.id === id);
+    assert.equal(company?.objectKey, objectKey);
+    assert.equal(company?.logoAvailable, true);
+  }
+});
+
+test('all available logo and illustration URLs return viewable image responses', async () => {
+  for (const company of alumniCompanies) {
+    if (company.logoAvailable === false) continue;
+    const response = await fetch(company.imageUrl);
+    assert.equal(response.status, 200, `missing or inaccessible asset: ${company.name}`);
+    const contentType = response.headers.get('content-type') || '';
+    assert.match(contentType, /^image\/(?:png|svg\+xml|webp)/, `invalid image content type: ${company.name}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    assert.ok(bytes.byteLength > 32, `empty or invalid image payload: ${company.name}`);
+  }
+});
+
+test('second official logo recovery pass updates the repaired priority employers', () => {
+  const recovered = [
+    ['deshpande-foundation', 'alumni-workplaces/deshpande-foundation.png'],
+    ['cholamandalam-finance', 'alumni-workplaces/cholamandalam-finance.svg'],
+    ['toshiba-software-india', 'alumni-workplaces/toshiba-software-india.png'],
+    ['zydus-healthcare', 'alumni-workplaces/zydus-healthcare.png'],
+  ];
+  for (const [id, objectKey] of recovered) {
+    const company = alumniCompanies.find((entry) => entry.id === id);
+    assert.equal(company?.objectKey, objectKey);
+    assert.equal(company?.logoAvailable, true);
   }
 });
 

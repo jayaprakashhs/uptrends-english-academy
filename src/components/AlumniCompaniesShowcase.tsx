@@ -12,15 +12,24 @@ const LogoCard: React.FC<LogoCardProps> = ({ company }) => {
   if (company.illustration) {
     return (
       <article className="alumni-logo-card alumni-illustration-card" title={company.name}>
-        <img
-          src={company.imageUrl}
-          alt={company.altText || `${company.name} illustration`}
-          width="220"
-          height="96"
-          loading="lazy"
-          decoding="async"
-        />
-        <span className="alumni-illustration-title">{company.name}</span>
+        {failed ? (
+          <span className="alumni-logo-fallback" role="img" aria-label={company.name}>
+            {company.name}
+          </span>
+        ) : (
+          <>
+            <img
+              src={company.imageUrl}
+              alt={company.altText || `${company.name} illustration`}
+              width="220"
+              height="96"
+              loading="lazy"
+              decoding="async"
+              onError={() => setFailed(true)}
+            />
+            <span className="alumni-illustration-title">{company.name}</span>
+          </>
+        )}
       </article>
     );
   }
